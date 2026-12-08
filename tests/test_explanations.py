@@ -74,34 +74,65 @@ def test_grouped_shap_effects_are_additive_to_reference_difference() -> None:
     assert sum(effects.values()) == pytest.approx(selected_prediction - 100.0)
     paragraph = grouped_peak_paragraph(
         "5 PM",
-        selected_prediction,
+        140.0,
         100.0,
         {
-            "Time of day": 30.0,
-            "Day type": 25.0,
-            "Same time last week": 20.0,
-            "Recent demand": 19.0,
-            "Time of year": -40.0,
-            "Recent weather": -18.0,
-            "Small effect": 14.9,
+            "Time of day": 34.0,
+            "Day type": 26.0,
+            "Same time last week": 22.0,
+            "Recent demand": 18.0,
+            "Time of year": -41.0,
+            "Recent weather": -19.0,
+            "Small positive": 14.9,
+            "Small negative": -14.9,
         },
         target_date="2012-12-04",
         reference_dates=pd.date_range("2012-10-09", periods=8, freq="7D"),
         within_day_effects={
-            "Time of day": 30.0,
-            "Day type": 25.0,
-            "Same time last week": 20.0,
-            "Time of year": -40.0,
-            "Recent weather": -18.0,
+            "Time of day": 34.0,
+            "Day type": 26.0,
+            "Same time last week": 22.0,
+            "Recent demand": 18.0,
+            "Time of year": -41.0,
+            "Recent weather": -19.0,
+            "Small positive": 14.9,
+            "Small negative": -14.9,
         },
-        day_average_prediction=70.0,
+        day_average_prediction=100.0,
     )
     assert "5 PM" in paragraph
     assert "Why 5 PM is a peak" in paragraph
-    assert "average hourly output of about 70" in paragraph
-    assert paragraph.count("about 30 more rentals because") == 4
+    assert "average hourly output of about 100" in paragraph
+    assert paragraph.count("**About 30 more rentals** because") == 4
+    assert paragraph.count(
+        "**Other small factors:** about 20 more rentals combined."
+    ) == 2
+    assert "Net difference:** about 40 more rentals" in paragraph
     assert "model assigns that difference" not in paragraph
-    assert "about 14.9" not in paragraph
+    assert "14.9" not in paragraph
+    day_peak_text, typical_text = paragraph.split(
+        "**Compared with a typical", 1
+    )
+    typical_text = typical_text.split("**Net difference", 1)[0]
+    for section in (day_peak_text, typical_text):
+        cited = re.findall(
+            r"\*\*About ([\d,]+) (more|fewer) rentals\*\* because",
+            section,
+        )
+        other = re.search(
+            r"\*\*Other small factors:\*\* about ([\d,]+) "
+            r"(more|fewer) rentals combined",
+            section,
+        )
+        displayed_total = sum(
+            int(amount.replace(",", "")) * (1 if direction == "more" else -1)
+            for amount, direction in cited
+        )
+        assert other is not None
+        displayed_total += int(other.group(1).replace(",", "")) * (
+            1 if other.group(2) == "more" else -1
+        )
+        assert displayed_total == 40
 
 
 def test_display_rounding_does_not_assign_a_remainder_to_any_group() -> None:

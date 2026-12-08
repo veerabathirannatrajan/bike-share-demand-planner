@@ -59,3 +59,17 @@ def test_normal_high_reliability_day_does_not_add_buffer_or_recheck() -> None:
 
     assert "Add an extra fleet buffer" not in message
     assert "Re-check the plan at 7 AM" not in message
+
+
+def test_holiday_recommendation_uses_smaller_later_topups_and_rechecks() -> None:
+    message = forecast_recommendation(
+        _forecast(),
+        reference_total=4000.0,
+        reliability="Medium",
+        holiday=True,
+    )
+
+    assert "smaller top-ups" in message
+    assert "30 minutes before each forecast peak" in message
+    assert "Keep an extra fleet buffer" in message
+    assert "re-check at 7 AM" in message

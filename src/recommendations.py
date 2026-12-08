@@ -58,6 +58,8 @@ def forecast_recommendation(
     day: pd.DataFrame,
     reference_total: float,
     reliability: str,
+    *,
+    holiday: bool = False,
 ) -> str:
     required = {"datetime", "prediction"}
     missing = required - set(day.columns)
@@ -85,6 +87,26 @@ def forecast_recommendation(
         )
 
     message = "Start rebalancing " + "; then ".join(schedule) + "."
+    if holiday:
+        holiday_schedule = []
+        for window in rebalancing_windows(day):
+            start = pd.Timestamp("2000-01-01") + pd.Timedelta(
+                hours=window.start_hour,
+                minutes=30,
+            )
+            peak_labels = " and ".join(hour_label(hour) for hour in window.peak_hours)
+            expected = round_rentals_to_ten(window.expected_rentals)
+            holiday_schedule.append(
+                f"at {start.strftime('%I:%M %p').lstrip('0')} for the {peak_labels} "
+                f"peak window (about {expected:,} rentals expected across those peaks)"
+            )
+        return (
+            "Holiday plan: use smaller top-ups, starting 30 minutes before each "
+            "forecast peak rather than an early commuter-size deployment. "
+            "Start rebalancing "
+            + "; then ".join(holiday_schedule)
+            + ". Keep an extra fleet buffer and re-check at 7 AM."
+        )
     if difference_percent > 15 or reliability == "Low":
         reasons = []
         if difference_percent > 15:

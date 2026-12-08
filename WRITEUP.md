@@ -1,38 +1,32 @@
 # Bike-share demand planner: final write-up
 
-## Goal and protocol
+## Forecast protocol
 
-The planner forecasts Capital Bikeshare demand one calendar day at a time and presents an hourly operating plan. Chronological training, practice, and final-check windows remain fixed; all model selection and tuning use the practice period only. The final-check period is reported after selection and does not influence tuning. Two final-check hours have no observed target and remain excluded from error calculations.
+The app forecasts hourly Capital Bikeshare demand one calendar day ahead. The chronological windows are fixed: training ends November 5, 2012; validation runs November 6-December 3; and the final test runs December 4-31. Selection and tuning use validation only. The final test has 672 forecast rows and 670 observed actuals; missing observations are excluded from error scores. Operational forecasts use only information known before the target date. Same-day weather appears only in the collapsed after-the-fact review; the comparison's Oracle row uses future weather for diagnosis and is not selectable.
 
-At each forecast origin, only history available before the target day is used. Operational models do not use target-day weather or the target's observed rental counts. A separate oracle-weather comparison is diagnostic only and cannot be selected.
+## Model results and choice
 
-## Selected model and evidence
+| Model | Practice MAE | Final MAE | Final RMSE | Final WAPE | 28-day runtime |
+|---|---:|---:|---:|---:|---:|
+| CatBoost (selected) | 45.81 | 43.73 | 70.07 | 27.22% | 6.87 s |
+| Seasonal Profile | 62.22 | 67.82 | 117.64 | 42.21% | 0.79 s |
+| Same time last week | 82.83 | 62.88 | 110.18 | 39.14% | 0.78 s |
+| Ridge | 54.08 | 53.97 | 92.24 | 33.59% | 0.80 s |
+| SARIMAX | 82.16 | 71.02 | 107.85 | 44.21% | 4.82 s |
+| Oracle weather (not usable) | 47.92 | 35.94 | 56.85 | 22.37% | 6.70 s |
 
-CatBoost remains selected with full training history, all existing lag inputs, no weather, depth 8, and 900 iterations. Its final-check MAE is 43.73 rentals per hour, RMSE is 70.07, and WAPE is 27.22%, measured on the same 670 observed hours as the other models. The same-hour-last-week baseline has MAE 62.88 and RMSE 110.18; Seasonal Profile has MAE 67.82 and RMSE 117.64.
+CatBoost remains selected because it had the lowest usable practice-period MAE. Its 6.87-second 28-day runtime is within the 10-minute limit. Validation-only tuning keeps full history, all lag features, no target-day weather, depth 8, and 900 iterations: past climatology scored 45.34 versus 45.81, but the paired 95% difference interval (-1.44, +0.46) included zero. The apparent gain is within noise.
 
-The validation-only one-factor tuning covered four training windows, four lag sets, four weather input modes, and CatBoost depth and iteration choices. Past climatology's MAE was 45.34 compared with 45.81 for the selected no-weather setting, but its paired daily-MAE interval (-1.44, +0.46) included zero. The measured difference is within noise, so the simpler no-weather production configuration is retained.
+## Reliability and operator guidance
 
-## Reliability and planning uncertainty
+Practice-period daily MAE was 57.97 rentals on unusual days (n=13), versus 35.18 on ordinary days (n=15). Validation planning-band coverage was 84.48% overall, 79.89% on ordinary hours, and 89.74% on unusual hours. Eight complete earlier-2012 public holidays had 19.5% mean absolute daily-total error, +8.6% signed daily bias, and +40.6% signed peak-hour bias. December 22 is Medium reliability; December 24, 26, 27, 29, and 31 are Low because of the known holiday season combined with other forecast-time risk signals. The app advises a smaller later holiday top-up, an extra buffer, and a 7 AM re-check.
 
-Validation daily MAE was 57.97 rentals for 13 unusual days versus 35.18 for 15 ordinary days, 64.8% higher on unusual days. Planning-band coverage was 84.48% overall, 89.74% on unusual days, and 79.89% on ordinary days, using 670 observed validation hours. The corresponding half-widths are 156.26 and 56.36 rentals. Coverage is measured evidence, not a promise of future performance. The interface says tomorrow's weather is unknown.
+## Explanations and review
 
-The November 6, 2012 forecast is flagged Medium because the same weekday a week earlier was unusually quiet: October 30 had 1,096 observed rentals, 23.4% of the 4,687-rental Tuesday training baseline. October 29 and 30 are excluded from the eight-day Tuesday reference, which ends October 23. Forecast-time signals on October 29 and 30 also showed unusually low recent demand, so those dates were Medium reliability; their own prior-week weekday signals were not abnormally low.
+The CatBoost comparison is against its mean forecast on the previous eight eligible same-weekday, non-holiday, non-abnormal days. Operator text rounds rentals to tens, cites material reasons only, and labels them as signals rather than proven causes. The Explanation check reports additivity, per-reason direction/correlation/size checks, an all-cited-reasons-at-once reference error, and a top-reason deletion comparison with a random group. Seasonal Profile is explained as a four-week same-hour average that ignores holidays, weather, and trends.
 
-## Explanations and operator use
+On December 11, CatBoost forecast 4,820 rentals against 5,501 actual; on December 21 it forecast 4,275 against 3,623; and on December 25 it forecast 2,088 across the 23 observed hours against 1,013. Switching December 25 to Seasonal Profile changes the forecast to 5,402 and changes the period error card and explanation. Across December 22-31, those dates contributed 49.0% of CatBoost's and 65.4% of Seasonal Profile's total final-test absolute hourly error. These are artifact-derived examples, not guarantees of future performance.
 
-The selected model's day summary compares the forecast with its mean output on the previous eight eligible non-holiday days of the same weekday, excluding dates flagged as abnormal. Peak-hour descriptions first compare with that day's average hour, then with the model's typical same-weekday hour. They show only cited reasons of at least 15 rentals and round rental amounts to tens. Their grouped effects are checked for additivity, and the short caveat makes clear they are not proven causes.
+## Reproducibility
 
-Seasonal Profile and SARIMAX receive separate descriptions tied to their actual forecasting mechanisms. Seasonal Profile does not account for holidays or weather; SARIMAX uses calendar regressors and Fourier terms but no weather. The recommendation merges adjacent forecast peaks into rebalancing windows, adds extra buffer when needed, and calls for a 7 AM re-check on unusual days.
-
-## Dashboard and reproducibility
-
-The Streamlit dashboard has Forecast, Compare, and Audit views with Clean and Glass appearances. Its overview prioritizes tomorrow's total, comparison with a typical weekday, the busiest hour, confidence, the hourly plan, and a concise operator recommendation. Detailed reliability and audit evidence remains available below the main summary.
-
-Reproduce the automated checks from the project root:
-
-```powershell
-venv\Scripts\python.exe -m pytest -q
-venv\Scripts\python.exe scripts\verify_submission.py
-```
-
-See [README.md](README.md) for setup, artifact locations, screenshots, and the scooter asset attribution.
+Create a fresh Python 3.14 environment and follow the setup and verification commands in [README.md](README.md). Automated checks cover AppTest rendering, model switching, operator text, counterfactual explanations, fixed splits, artifact values, and future-data poisoning.

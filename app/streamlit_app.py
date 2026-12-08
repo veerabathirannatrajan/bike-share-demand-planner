@@ -1,4 +1,4 @@
-"""Minimal light glass-card dashboard for the Bike-Share Demand Planner."""
+"""Clean light dashboard for the Bike-Share Demand Planner."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ sys.path.insert(0, str(ROOT / "app"))
 from theme import theme_styles  # noqa: E402
 from forecasting import load_hourly_data  # noqa: E402
 from explanations import (  # noqa: E402
-    MIN_CITED_EFFECT,
     cited_driver_effects,
     day_level_paragraph,
     direct_model_peak_paragraph,
@@ -41,10 +40,11 @@ from explanation_audit import (  # noqa: E402
     identical_reference_groups,
     summarize_group_counterfactuals,
 )
-from evaluation import paired_forecast_metrics  # noqa: E402
+from evaluation import daily_forecast_errors, paired_forecast_metrics  # noqa: E402
 from reliability import (  # noqa: E402
     abnormal_demand_dates,
     forecast_time_signals,
+    holiday_backtest_summary,
     reliability_badge,
     validation_band_report,
     validation_error_evidence,
@@ -100,6 +100,7 @@ required = [
     "tuning_results.csv", "final_test_shap_values.csv", "final_test_shap_feature_importance.csv",
     "catboost_shap_values.csv", "catboost_shap_feature_importance.csv",
     "sarimax_reference_history.csv",
+    "holiday_backtest.csv",
 ]
 missing = [name for name in required if not (OUTPUTS / name).exists()]
 missing_models = [
@@ -125,6 +126,8 @@ test_importance = load_csv("final_test_shap_feature_importance.csv")
 validation_shap = load_csv("catboost_shap_values.csv")
 validation_importance = load_csv("catboost_shap_feature_importance.csv")
 sarimax_reference = load_csv("sarimax_reference_history.csv")
+holiday_backtest = load_csv("holiday_backtest.csv")
+holiday_evidence = holiday_backtest_summary(holiday_backtest)
 train_features = load_features("train_features.csv")
 validation_features = load_features("validation_features.csv")
 training_history = load_features("train.csv")
@@ -237,9 +240,11 @@ def explanation_history(model_name: str, period: str, before_date: str) -> pd.Da
 
 
 @st.cache_data
-def cached_test_group_audit() -> pd.DataFrame:
+def cached_test_group_audit() -> tuple[pd.DataFrame, pd.DataFrame]:
     predictor = catboost_model()
     model_features = list(predictor.feature_names_)
+    driver_groups = driver_groups_for(model_features)
+    random_generator = np.random.default_rng(42)
     history = pd.concat(
         [train_features, validation_features, test],
         ignore_index=True,
@@ -248,6 +253,7 @@ def cached_test_group_audit() -> pd.DataFrame:
     history["prediction"] = np.clip(predictor.predict(history[model_features]), 0, None)
     history["date"] = history["datetime"].dt.normalize()
     audit_rows: list[dict[str, object]] = []
+    collective_rows: list[dict[str, object]] = []
 
     for target_date in sorted(test["date"].unique()):
         target = pd.Timestamp(target_date)
@@ -275,12 +281,11 @@ def cached_test_group_audit() -> pd.DataFrame:
                 test_shap,
             )
             model_features = list(predictor.feature_names_)
-            selected_features = pd.DataFrame([peak[model_features].to_dict()])
-            cited_effects = {
-                group: effect
-                for group, effect in claimed_effects.items()
-                if abs(effect) >= MIN_CITED_EFFECT
-            }
+            selected_features = pd.DataFrame(
+                [peak[model_features].to_dict()],
+                columns=model_features,
+            ).astype(float)
+            cited_effects = cited_driver_effects(claimed_effects)
             identical_groups = identical_reference_groups(
                 selected_features,
                 reference_hour,
@@ -297,6 +302,65 @@ def cached_test_group_audit() -> pd.DataFrame:
                     reference_hour,
                     model_features,
                     groups_to_evaluate=evaluated_groups,
+                )
+            if cited_effects:
+                all_cited_features = selected_features.copy()
+                for group in cited_effects:
+                    for feature in driver_groups[group]:
+                        all_cited_features.loc[0, feature] = float(
+                            reference_hour[feature].mean()
+                        )
+                all_cited_prediction = float(
+                    np.clip(predictor.predict(all_cited_features)[0], 0, None)
+                )
+                applicable_citations = [
+                    group for group in cited_effects if group not in identical_groups
+                ]
+                if applicable_citations:
+                    top_group = max(
+                        applicable_citations,
+                        key=lambda group: abs(cited_effects[group]),
+                    )
+                    random_group = str(
+                        random_generator.choice(
+                            [group for group in driver_groups if group != top_group]
+                        )
+                    )
+                    _, deletion_effects = counterfactual_group_effects(
+                        predictor,
+                        selected_features,
+                        reference_hour,
+                        model_features,
+                        groups_to_evaluate=[top_group, random_group],
+                    )
+                    original_distance = abs(float(peak["prediction"]) - reference_mean)
+                    top_distance = abs(
+                        float(peak["prediction"])
+                        - deletion_effects[top_group]
+                        - reference_mean
+                    )
+                    random_distance = abs(
+                        float(peak["prediction"])
+                        - deletion_effects[random_group]
+                        - reference_mean
+                    )
+                    top_reason_improvement = original_distance - top_distance
+                    random_group_improvement = original_distance - random_distance
+                    top_reason_wins = (
+                        top_reason_improvement > 0
+                        and top_reason_improvement > random_group_improvement
+                    )
+                else:
+                    top_reason_wins = None
+                collective_rows.append(
+                    {
+                        "Date": target.strftime("%Y-%m-%d"),
+                        "Hour": hour_label(int(peak["datetime"].hour)),
+                        "All-cited reference error (rentals)": abs(
+                            all_cited_prediction - reference_mean
+                        ),
+                        "Top reason beats random deletion": top_reason_wins,
+                    }
                 )
             additivity_error = abs(
                 sum(claimed_effects.values())
@@ -318,7 +382,7 @@ def cached_test_group_audit() -> pd.DataFrame:
                         "Additivity error (rentals)": additivity_error,
                     }
                 )
-    return pd.DataFrame(audit_rows)
+    return pd.DataFrame(audit_rows), pd.DataFrame(collective_rows)
 
 
 def chart_layout(fig: go.Figure, height: int = 370) -> go.Figure:
@@ -328,7 +392,7 @@ def chart_layout(fig: go.Figure, height: int = 370) -> go.Figure:
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(
             family="Inter, sans-serif",
-            color="#f4f7f5" if theme_mode == "Glass" else "#1c2b2e",
+            color="#1c2b2e",
             size=14,
         ),
         margin=dict(l=10, r=12, t=30, b=12),
@@ -337,17 +401,17 @@ def chart_layout(fig: go.Figure, height: int = 370) -> go.Figure:
             orientation="h",
             y=1.12,
             x=0,
-            font=dict(color="#f4f7f5" if theme_mode == "Glass" else "#1c2b2e"),
+            font=dict(color="#1c2b2e"),
         ),
         xaxis=dict(
             gridcolor="rgba(128,145,145,.24)",
             zeroline=False,
-            tickfont=dict(color="#f4f7f5" if theme_mode == "Glass" else "#1c2b2e"),
+            tickfont=dict(color="#1c2b2e"),
         ),
         yaxis=dict(
             gridcolor="rgba(128,145,145,.24)",
             zeroline=False,
-            tickfont=dict(color="#f4f7f5" if theme_mode == "Glass" else "#1c2b2e"),
+            tickfont=dict(color="#1c2b2e"),
         ),
     )
     return fig
@@ -627,6 +691,26 @@ def forecast_explanations(
                 )
             )
             peak_reason_effects.append({})
+    signals = cached_forecast_signals(target_date.date().isoformat())
+    holiday_context = bool(signals["is_holiday"] or signals["holiday_season"])
+    if holiday_context or bool(signals["prior_week_workday"]):
+        if bool(signals["prior_week_workday"]):
+            context = (
+                "The model expects a commuter-style peak because last week's "
+                "matching day was a normal workday."
+            )
+        else:
+            context = (
+                "The forecast follows a commuter-style pattern into a holiday date."
+            )
+        peak_error = float(holiday_evidence["mean_signed_peak_error_percent"])
+        peak_direction = "overstated" if peak_error >= 0 else "understated"
+        peak_caution = (
+            f"{context} In {holiday_evidence['days']} earlier out-of-sample "
+            f"holiday days, the predicted peak-hour count was {peak_direction} by "
+            f"about {abs(peak_error):.0f}% on average."
+        )
+        peak_texts = [f"{text} {peak_caution}" for text in peak_texts]
     return (
         daily_text,
         peak_texts,
@@ -642,14 +726,6 @@ with st.sidebar:
         "<div class='brand'><h1>Bike-share<br>Demand Planner</h1>"
         "<p>Hourly planning view</p></div>",
         unsafe_allow_html=True,
-    )
-    theme_mode = st.segmented_control(
-        "Theme",
-        ["Clean", "Glass"],
-        default="Clean",
-        key="theme_mode",
-        help="Choose the light, paper-like view or the dark translucent view.",
-        width="stretch",
     )
     with st.expander("Advanced", expanded=False):
         selected_period = st.segmented_control(
@@ -680,14 +756,13 @@ with st.sidebar:
     model_labels = {
         "Best model (CatBoost)": "CatBoost",
         "Simple baseline (Seasonal Profile)": "Seasonal Profile",
-        "Calendar model (SARIMAX)": "SARIMAX",
     }
     selected_model_label = st.selectbox(
         "Model",
         list(model_labels),
         index=0,
         key="model_choice",
-        help="Best model is the accuracy-selected forecast; the others are simpler comparisons.",
+        help="Choose the accuracy-selected forecast or the simple seasonal baseline.",
     )
     model = model_labels[selected_model_label]
     show_range = st.toggle(
@@ -715,11 +790,11 @@ with st.sidebar:
             alt="Small optional 3D preview of the bike-share vehicle",
         )
 
-st.markdown(theme_styles(theme_mode or "Clean"), unsafe_allow_html=True)
+st.markdown(theme_styles(), unsafe_allow_html=True)
 
 nav = st.segmented_control(
     "Page",
-    ["Forecast", "Compare", "Audit"],
+    ["Forecast", "Compare", "Explanation check"],
     default="Forecast",
     label_visibility="collapsed",
     key="main_page",
@@ -765,6 +840,12 @@ if nav == "Forecast":
     forecast_total = float(day["prediction"].sum())
     typical_difference = forecast_total - reference_total
     peak_rows = day.nlargest(3, "prediction").sort_values("datetime")
+    maximum_hourly_prediction = max(float(day["prediction"].max()), 1.0)
+    hourly_intervals = (
+        interval
+        * day["prediction"].clip(lower=0).astype(float)
+        / maximum_hourly_prediction
+    )
     busiest = day.loc[day["prediction"].idxmax()]
     confidence_color = {
         "High": "#2e9e6b",
@@ -777,6 +858,14 @@ if nav == "Forecast":
         else "Practice period (used for tuning)"
     )
     one_line_reason = reliability_reasons[0]
+    if bool(signals["is_holiday"]):
+        confidence_reason = "Public holiday"
+    elif bool(signals["holiday_season"]):
+        confidence_reason = "Holiday season (Dec 24-Jan 1)"
+    elif bool(signals["adjacent_holiday"]):
+        confidence_reason = "Near a public holiday"
+    else:
+        confidence_reason = one_line_reason
     st.markdown(
         f"<div class='hero'>"
         f"<span class='hero-title'>{pd.Timestamp(selected_date):%A, %d %B %Y}</span>"
@@ -787,13 +876,120 @@ if nav == "Forecast":
         unsafe_allow_html=True,
     )
     st.caption(period_label)
+    observed_day = day.loc[
+        day["actual_available"] & day["cnt"].notna()
+    ].copy()
+    if not observed_day.empty:
+        comparable_hours = observed_day if len(observed_day) < 24 else day
+        predicted_day_total = float(comparable_hours["prediction"].sum())
+        actual_day_total = float(observed_day["cnt"].sum())
+        daily_difference = predicted_day_total - actual_day_total
+        daily_difference_percent = (
+            daily_difference / actual_day_total * 100
+            if actual_day_total
+            else None
+        )
+        predicted_day_peak = comparable_hours.loc[
+            comparable_hours["prediction"].idxmax()
+        ]
+        actual_day_peak = observed_day.loc[observed_day["cnt"].idxmax()]
+        st.markdown(
+            "<div class='section-heading'>Daily check</div>",
+            unsafe_allow_html=True,
+        )
+        daily_check = st.columns(3)
+        with daily_check[0].container(border=True, height="stretch"):
+            total_label = (
+                "Predicted total"
+                if len(observed_day) == 24
+                else f"Predicted total ({len(observed_day)}/24 matched hours)"
+            )
+            st.metric(
+                total_label,
+                f"{round_rentals_to_ten(predicted_day_total):,}",
+                help="Prediction is compared on the same hours with observed actual rentals.",
+            )
+            st.caption(f"Actual (for checking): {actual_day_total:,.0f} rentals.")
+            if daily_difference_percent is not None:
+                st.caption(
+                    f"Absolute difference: {abs(daily_difference):,.0f} rentals "
+                    f"({daily_difference_percent:+.1f}%)."
+                )
+        with daily_check[1].container(border=True, height="stretch"):
+            st.markdown("<div class='card-heading'>Peak-hour check</div>", unsafe_allow_html=True)
+            st.markdown(
+                f"**Predicted:** {hour_label(int(predicted_day_peak['datetime'].hour))} "
+                f"({round_rentals_to_ten(float(predicted_day_peak['prediction'])):,} rentals)"
+            )
+            st.markdown(
+                f"**Actual:** {hour_label(int(actual_day_peak['datetime'].hour))} "
+                f"({float(actual_day_peak['cnt']):,.0f} rentals)"
+            )
+            st.caption(f"Compared across {len(observed_day)} observed hours.")
+        with daily_check[2].container(border=True, height="stretch"):
+            peak_windows = rebalancing_windows(day)
+
+            def format_peak_period(
+                period_windows: list,
+                label: str,
+            ) -> str:
+                if not period_windows:
+                    return f"No {label.lower()} window among the top 3 forecast hours."
+                window = period_windows[0]
+                peak_labels = ", ".join(
+                    hour_label(hour) for hour in window.peak_hours
+                )
+                return (
+                    f"{hour_label(window.start_hour)} to {hour_label(window.end_hour)} "
+                    f"around {peak_labels}"
+                )
+
+            morning_windows = [
+                window
+                for window in peak_windows
+                if any(5 <= hour <= 11 for hour in window.peak_hours)
+            ]
+            evening_windows = [
+                window
+                for window in peak_windows
+                if any(15 <= hour <= 20 for hour in window.peak_hours)
+            ]
+            st.markdown("<div class='card-heading'>Predicted peak windows</div>", unsafe_allow_html=True)
+            st.markdown(
+                f"**Morning:** {format_peak_period(morning_windows, 'Morning')}"
+            )
+            st.markdown(
+                f"**Evening:** {format_peak_period(evening_windows, 'Evening')}"
+            )
     if reliability_level != "High":
         st.warning(
             "Treat this estimate as less certain. Tomorrow's weather is not known yet.",
             title=f"{reliability_level} confidence: {one_line_reason}",
         )
+    if bool(signals["is_holiday"] or signals["holiday_season"]):
+        signed_daily_error = float(
+            holiday_evidence["mean_signed_daily_error_percent"]
+        )
+        signed_peak_error = float(
+            holiday_evidence["mean_signed_peak_error_percent"]
+        )
+        daily_direction = "overprediction" if signed_daily_error >= 0 else "underprediction"
+        peak_direction = "overprediction" if signed_peak_error >= 0 else "underprediction"
+        with st.container(border=True):
+            st.markdown(
+                "<div class='card-heading'>Holiday evidence from earlier 2012 days</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(
+                f"Across {holiday_evidence['days']} complete out-of-sample public "
+                f"holidays, average daily-total error was "
+                f"{holiday_evidence['mean_absolute_daily_error_percent']:.1f}%; "
+                f"mean signed bias was {abs(signed_daily_error):.1f}% "
+                f"({daily_direction}). At the predicted peak hour, mean signed bias "
+                f"was {abs(signed_peak_error):.1f}% ({peak_direction})."
+            )
 
-    st.markdown("<div class='section-heading'>Tomorrow at a glance</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-heading'>Forecast at a glance</div>", unsafe_allow_html=True)
     with st.container(key="glance_cards"):
         cards = st.columns(4)
         rounded_total = round_rentals_to_ten(forecast_total)
@@ -840,7 +1036,7 @@ if nav == "Forecast":
                 reliability_level,
                 help="Based only on calendar and history available before the forecast date.",
             )
-            st.caption("Tomorrow's weather is unknown.")
+            st.caption(f"Main reason: {confidence_reason}")
 
     st.markdown("<div class='section-heading'>Hourly plan</div>", unsafe_allow_html=True)
     chart_col, peak_col = st.columns([1.55, 1])
@@ -849,8 +1045,8 @@ if nav == "Forecast":
             st.markdown("<div class='card-heading'>Expected demand by hour</div>", unsafe_allow_html=True)
         fig = go.Figure()
         if show_range:
-            lower = np.maximum(0, day["prediction"] - interval)
-            upper = day["prediction"] + interval
+            lower = np.maximum(0, day["prediction"] - hourly_intervals)
+            upper = day["prediction"] + hourly_intervals
             fig.add_trace(
                 go.Scatter(
                     x=day["datetime"],
@@ -889,8 +1085,11 @@ if nav == "Forecast":
                 layer="below",
             )
         hover_labels = [hour_label(int(hour)) for hour in day["datetime"].dt.hour]
-        lower_hover = np.maximum(0, day["prediction"].to_numpy() - interval)
-        upper_hover = day["prediction"].to_numpy() + interval
+        lower_hover = np.maximum(
+            0,
+            day["prediction"].to_numpy() - hourly_intervals.to_numpy(),
+        )
+        upper_hover = day["prediction"].to_numpy() + hourly_intervals.to_numpy()
         fig.add_trace(
             go.Scatter(
                 x=day["datetime"],
@@ -912,7 +1111,7 @@ if nav == "Forecast":
                 y=day["cnt"].where(day["actual_available"], np.nan),
                 mode="lines",
                 name="Actual (for checking)",
-                line=dict(color="#8a5a44", width=1.5, dash="dot"),
+                line=dict(color="#8a5a44", width=2.5, dash="dot"),
                 hovertemplate="%{x|%I %p}: %{y:,.0f} actual rentals<extra></extra>",
             )
         )
@@ -923,7 +1122,10 @@ if nav == "Forecast":
                 mode="markers+text",
                 name="Busiest hours",
                 text=[hour_label(int(hour)) for hour in peak_rows["datetime"].dt.hour],
-                textposition="top center",
+                textposition=[
+                    "top center" if index % 2 == 0 else "bottom center"
+                    for index in range(len(peak_rows))
+                ],
                 marker=dict(color="#d99a00", size=9, symbol="circle"),
                 hoverinfo="skip",
             )
@@ -949,20 +1151,24 @@ if nav == "Forecast":
         st.markdown("<div class='card-heading'>Top 3 busiest hours</div>", unsafe_allow_html=True)
         for rank, (_, peak) in enumerate(peak_rows.iterrows(), start=1):
             expected = float(peak["prediction"])
+            peak_interval = float(hourly_intervals.loc[peak.name])
             with st.container(border=True):
                 st.markdown(
-                    f"<div class='card-heading'>{hour_label(int(peak['datetime'].hour))}</div>",
+                    f"<div class='card-heading'>{hour_label(int(peak['datetime'].hour))} "
+                    f"· {round_rentals_to_ten(expected):,} expected rentals</div>",
                     unsafe_allow_html=True,
                 )
-                st.metric(
-                    "Expected rentals",
-                    f"{round_rentals_to_ten(expected):,}",
-                    help="Hourly forecast from the selected model.",
-                    border=False,
-                )
+                actual_at_hour = peak["cnt"]
                 st.caption(
-                    f"Likely range: {max(0, round_rentals_to_ten(expected - interval)):,}"
-                    f"–{round_rentals_to_ten(expected + interval):,} rentals"
+                    f"Likely range: "
+                    f"{max(0, round_rentals_to_ten(expected - peak_interval)):,}"
+                    f"–{round_rentals_to_ten(expected + peak_interval):,} rentals · "
+                    "Actual rentals: "
+                    + (
+                        f"{float(actual_at_hour):,.0f}"
+                        if pd.notna(actual_at_hour)
+                        else "not available"
+                    )
                 )
 
     st.markdown("<div class='section-heading'>Why this forecast</div>", unsafe_allow_html=True)
@@ -991,8 +1197,7 @@ if nav == "Forecast":
                         unsafe_allow_html=True,
                     )
                     st.markdown(
-                        f"<div class='operator-copy'>{explanation}</div>",
-                        unsafe_allow_html=True,
+                        explanation,
                     )
                     figure = reason_figure(effects)
                     if figure is not None:
@@ -1005,7 +1210,7 @@ if nav == "Forecast":
     else:
         for explanation in peak_explanations:
             with st.container(border=True):
-                st.markdown(f"<div class='operator-copy'>{explanation}</div>", unsafe_allow_html=True)
+                st.markdown(explanation)
     st.caption("These are model signals, not proven causes.")
 
     st.markdown("<div class='section-heading'>What to do</div>", unsafe_allow_html=True)
@@ -1016,7 +1221,12 @@ if nav == "Forecast":
         )
         st.markdown(
             "<div class='recommendation'>"
-            + forecast_recommendation(day, reference_total, reliability_level).replace(
+            + forecast_recommendation(
+                day,
+                reference_total,
+                reliability_level,
+                holiday=bool(signals["is_holiday"] or signals["holiday_season"]),
+            ).replace(
                 "\n", "<br>"
             )
             + "</div>",
@@ -1093,6 +1303,93 @@ if nav == "Forecast":
             "when the selected model uses it; tomorrow's weather is unknown."
         )
 
+    with st.expander(
+        "After the fact (uses hindsight, not part of the forecast)",
+        expanded=False,
+    ):
+        hindsight_actuals = day.loc[
+            day["actual_available"] & day["cnt"].notna()
+        ].copy()
+        if hindsight_actuals.empty:
+            st.info("No actual rentals are available for this date.")
+        else:
+            predicted_total = float(hindsight_actuals["prediction"].sum())
+            actual_total = float(hindsight_actuals["cnt"].sum())
+            total_difference = predicted_total - actual_total
+            predicted_peak = hindsight_actuals.loc[
+                hindsight_actuals["prediction"].idxmax()
+            ]
+            actual_peak = hindsight_actuals.loc[
+                hindsight_actuals["cnt"].idxmax()
+            ]
+            hindsight_columns = st.columns(2)
+            hindsight_columns[0].metric(
+                "Predicted total (observed hours)",
+                f"{round_rentals_to_ten(predicted_total):,}",
+                help="Uses only hours with an observed actual count.",
+                border=True,
+            )
+            hindsight_columns[1].metric(
+                "Actual total",
+                f"{actual_total:,.0f}",
+                help=f"Observed across {len(hindsight_actuals)} hours.",
+                border=True,
+            )
+            st.caption(
+                f"Total difference: {total_difference:+,.0f} rentals "
+                f"({total_difference / actual_total:+.1%})."
+                if actual_total
+                else f"Total difference: {total_difference:+,.0f} rentals."
+            )
+            st.caption(
+                f"Predicted peak: {hour_label(int(predicted_peak['datetime'].hour))} "
+                f"({float(predicted_peak['prediction']):,.0f}); actual peak: "
+                f"{hour_label(int(actual_peak['datetime'].hour))} "
+                f"({float(actual_peak['cnt']):,.0f})."
+            )
+            actual_weather = raw_history.loc[
+                raw_history["datetime"].dt.normalize()
+                == pd.Timestamp(selected_date),
+                "weathersit",
+            ].dropna()
+            weather_labels = {
+                1: "clear or partly cloudy",
+                2: "mist or cloudy",
+                3: "light rain or snow",
+                4: "heavy rain or snow",
+            }
+            if actual_weather.empty:
+                weather_description = "not recorded"
+            else:
+                weather_code = int(actual_weather.mode().iloc[0])
+                weather_description = weather_labels.get(
+                    weather_code,
+                    "not classified",
+                )
+            st.caption(f"Observed weather that day: {weather_description}.")
+            hourly_misses = hindsight_actuals.assign(
+                absolute_error=(
+                    hindsight_actuals["prediction"] - hindsight_actuals["cnt"]
+                ).abs()
+            )
+            largest_miss = hourly_misses.loc[
+                hourly_misses["absolute_error"].idxmax()
+            ]
+            miss_direction = (
+                "above"
+                if largest_miss["prediction"] >= largest_miss["cnt"]
+                else "below"
+            )
+            miss_size = abs(
+                float(largest_miss["prediction"] - largest_miss["cnt"])
+            )
+            st.write(
+                f"The largest hourly miss was at "
+                f"{hour_label(int(largest_miss['datetime'].hour))}: the forecast was "
+                f"{miss_size:,.0f} rentals {miss_direction} actual; recorded weather "
+                f"was {weather_description}, which was not known at forecast time."
+            )
+
 elif nav == "Compare":
     st.markdown(
         "<div class='hero-title'>Compare forecasts</div>"
@@ -1113,6 +1410,9 @@ elif nav == "Compare":
     comparison_view["Selectable"] = np.where(
         comparison_view["Selectable"], "Yes", "No"
     )
+    comparison_view["Settings"] = comparison_view["Settings"].fillna(
+        "Not applicable"
+    )
     comparison_view["Model"] = comparison_view["Model"].replace(
         {
             "CatBoost": "Best model (CatBoost)",
@@ -1124,11 +1424,11 @@ elif nav == "Compare":
     comparison_view = comparison_view.sort_values(
         ["Selected", "Leakage safe", "Validation MAE"],
         ascending=[False, False, True],
-    )[
+    )
+    score_view = comparison_view[
         [
             "Model",
             "Choice",
-            "Usability",
             "Validation MAE",
             "Validation RMSE",
             "Validation WAPE (%)",
@@ -1136,55 +1436,108 @@ elif nav == "Compare":
             "Test RMSE",
             "Test WAPE (%)",
             "28-day runtime (s)",
-            "Uses weather",
-            "Leakage-safe",
-            "Selectable",
         ]
     ].rename(
         columns={
-            "Validation MAE": "Practice average miss (MAE)",
-            "Validation RMSE": "Practice big-miss measure (RMSE)",
-            "Validation WAPE (%)": "Practice error as % of demand (WAPE)",
-            "Test MAE": "Final average miss (MAE)",
-            "Test RMSE": "Final big-miss measure (RMSE)",
-            "Test WAPE (%)": "Final error as % of demand (WAPE)",
-            "28-day runtime (s)": "28-day runtime (s)",
+            "Validation MAE": "Practice average miss\n(MAE)",
+            "Validation RMSE": "Practice big-miss measure\n(RMSE)",
+            "Validation WAPE (%)": "Practice error as % of demand\n(WAPE)",
+            "Test MAE": "Final average miss\n(MAE)",
+            "Test RMSE": "Final big-miss measure\n(RMSE)",
+            "Test WAPE (%)": "Final error as % of demand\n(WAPE)",
         }
     )
-    comparison_view = comparison_view.drop(columns=["Selected", "Leakage safe"], errors="ignore")
+    settings_view = comparison_view[
+        [
+            "Model",
+            "Usability",
+            "Uses weather",
+            "Leakage-safe",
+            "Selectable",
+            "Settings",
+        ]
+    ].rename(
+        columns={
+            "Usability": "Forecast-time status",
+        }
+    )
+    settings_view["Settings"] = settings_view["Settings"].replace(
+        {
+            "depth=8, iterations=900, window=full, lags=all, weather=none": (
+                "Depth 8; 900 iterations; full training history; all lag groups; "
+                "no weather inputs."
+            )
+        }
+    )
+    st.markdown("<div class='section-heading'>Accuracy and speed</div>", unsafe_allow_html=True)
     st.dataframe(
-        comparison_view.round(2),
+        score_view.round(2),
         hide_index=True,
         width="stretch",
-        alt="Practice and final-check scores, speed, weather use, and which forecast was selected",
+        height="content",
+        alt="Practice and final-check scores, 28-day speed, and selected model",
         column_config={
-            "Practice average miss (MAE)": st.column_config.NumberColumn(
+            "Practice average miss\n(MAE)": st.column_config.NumberColumn(
                 help="Average hourly error on the practice period; lower is better.",
                 format="%.2f",
             ),
-            "Practice big-miss measure (RMSE)": st.column_config.NumberColumn(
+            "Practice big-miss measure\n(RMSE)": st.column_config.NumberColumn(
                 help="Gives larger hourly misses extra weight; lower is better.",
                 format="%.2f",
             ),
-            "Practice error as % of demand (WAPE)": st.column_config.NumberColumn(
+            "Practice error as % of demand\n(WAPE)": st.column_config.NumberColumn(
                 help="Total absolute error divided by total observed rentals.",
                 format="%.2f%%",
             ),
-            "Final average miss (MAE)": st.column_config.NumberColumn(
+            "Final average miss\n(MAE)": st.column_config.NumberColumn(
                 help="Average hourly error on the final-check period; reporting only.",
                 format="%.2f",
             ),
-            "Final big-miss measure (RMSE)": st.column_config.NumberColumn(
+            "Final big-miss measure\n(RMSE)": st.column_config.NumberColumn(
                 help="Larger misses count more strongly; final-check reporting only.",
                 format="%.2f",
             ),
-            "Final error as % of demand (WAPE)": st.column_config.NumberColumn(
+            "Final error as % of demand\n(WAPE)": st.column_config.NumberColumn(
                 help="Total absolute error divided by total observed rentals.",
                 format="%.2f%%",
             ),
             "28-day runtime (s)": st.column_config.NumberColumn(
                 help="Measured time to fit and forecast the 28-day window.",
                 format="%.2f",
+            ),
+        },
+    )
+    st.markdown(
+        "<div class='section-heading'>Forecast inputs and settings</div>",
+        unsafe_allow_html=True,
+    )
+    st.dataframe(
+        settings_view,
+        hide_index=True,
+        width="stretch",
+        height="content",
+        alt="Forecast usability, weather use, leakage safety, selectability, and model settings",
+        column_config={
+            "Model": st.column_config.TextColumn(width="medium"),
+            "Forecast-time status": st.column_config.TextColumn(
+                help="Whether this forecast uses only information available at forecast time.",
+                width="medium",
+            ),
+            "Uses weather": st.column_config.TextColumn(
+                help="Whether weather inputs are used; Oracle weather uses future observations.",
+                width="small",
+            ),
+            "Leakage-safe": st.column_config.TextColumn(
+                help="Yes means no future values are used to make the operational forecast.",
+                width="small",
+            ),
+            "Selectable": st.column_config.TextColumn(
+                help="Only Best model and Simple baseline can be selected in the forecast view.",
+                width="small",
+            ),
+            "Settings": st.column_config.TextColumn(
+                help="The settings recorded in the model-comparison artifact.",
+                width="large",
             ),
         },
     )
@@ -1209,6 +1562,12 @@ elif nav == "Compare":
             f"and ran in {seasonal_row['28-day runtime (s)']:.2f}s, with a practice "
             f"average miss of {seasonal_row['Validation MAE']:.2f}."
         )
+        st.markdown(
+            f"**Verdict:** The {selected_row['Validation MAE'] - seasonal_row['Validation MAE']:.2f} "
+            f"rentals/hour practice-period accuracy gain justifies the small extra "
+            f"complexity; {selected_row['28-day runtime (s)']:.2f}s is well inside "
+            "the 10-minute limit."
+        )
     oracle = comparison.loc[comparison["Model"] == "Oracle weather"].iloc[0]
     st.warning(
         "Not usable: uses future weather. Its practice and final-check scores use "
@@ -1220,6 +1579,106 @@ elif nav == "Compare":
         f"Oracle final-check average miss was {oracle['Test MAE']:.2f}, but that "
         "score cannot be used to select or operate a forecast."
     )
+    st.caption(
+        "Practice had 23 light rain/snow hours versus 69 in the final-check period "
+        "(670 observed hours each); in the more extreme final-check month, Oracle "
+        f"average miss changed from {oracle['Validation MAE']:.2f} versus CatBoost "
+        f"{selected_row['Validation MAE']:.2f} on practice to {oracle['Test MAE']:.2f} "
+        f"versus {selected_row['Test MAE']:.2f} on the final check."
+    )
+    with st.expander("More detail: final-test daily errors"):
+        final_test_errors = daily_forecast_errors(
+            frame_for(model, "Final test period"),
+            test_baseline,
+        )
+        final_test_errors["date_label"] = final_test_errors["date"].map(
+            lambda value: f"{value:%b} {value.day}"
+        )
+        daily_error_chart = go.Figure()
+        daily_error_chart.add_trace(
+            go.Scatter(
+                x=final_test_errors["date_label"],
+                y=final_test_errors["selected_mae"],
+                mode="lines+markers",
+                name=selected_model_label,
+                line={"color": "#2fb8b0", "width": 2},
+                hovertemplate="%{x}<br>Selected average miss: %{y:.1f}<extra></extra>",
+            )
+        )
+        daily_error_chart.add_trace(
+            go.Scatter(
+                x=final_test_errors["date_label"],
+                y=final_test_errors["baseline_mae"],
+                mode="lines+markers",
+                name="Simple baseline (Seasonal Profile)",
+                line={"color": "#8a5a44", "width": 2},
+                hovertemplate="%{x}<br>Baseline average miss: %{y:.1f}<extra></extra>",
+            )
+        )
+        daily_error_chart.update_layout(
+            height=330,
+            margin=dict(l=12, r=12, t=24, b=36),
+            xaxis_title="Final-check date",
+            yaxis_title="Average hourly miss (rentals)",
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(family="Inter, sans-serif", color="#1c2b2e"),
+            legend=dict(orientation="h", y=1.12),
+        )
+        st.plotly_chart(
+            daily_error_chart,
+            width="stretch",
+            config={"displayModeBar": False},
+            alt="Daily average hourly error for the selected forecast and simple baseline across all 28 final-check days",
+        )
+        late_december = final_test_errors.loc[
+            final_test_errors["date"].between(
+                pd.Timestamp("2012-12-22"),
+                pd.Timestamp("2012-12-31"),
+            )
+        ]
+        selected_error_share = (
+            float(late_december["selected_absolute_error"].sum())
+            / float(final_test_errors["selected_absolute_error"].sum())
+            * 100
+        )
+        baseline_error_share = (
+            float(late_december["baseline_absolute_error"].sum())
+            / float(final_test_errors["baseline_absolute_error"].sum())
+            * 100
+        )
+        st.caption(
+            f"Dec 22–31 contributed {selected_error_share:.1f}% of the selected "
+            f"forecast's total final-test absolute error and "
+            f"{baseline_error_share:.1f}% of the simple baseline's."
+        )
+        daily_table = final_test_errors[
+            [
+                "date",
+                "observed_hours",
+                "selected_mae",
+                "selected_rmse",
+                "baseline_mae",
+                "baseline_rmse",
+            ]
+        ].rename(
+            columns={
+                "date": "Date",
+                "observed_hours": "Observed hours",
+                "selected_mae": f"{selected_model_label} average miss (MAE)",
+                "selected_rmse": f"{selected_model_label} big-miss measure (RMSE)",
+                "baseline_mae": "Baseline average miss (MAE)",
+                "baseline_rmse": "Baseline big-miss measure (RMSE)",
+            }
+        )
+        daily_table["Date"] = daily_table["Date"].dt.strftime("%Y-%m-%d")
+        st.dataframe(
+            daily_table.round(2),
+            hide_index=True,
+            width="stretch",
+            height="content",
+            alt="Daily final-test average and big-miss errors for the selected model and simple baseline",
+        )
     st.markdown("<div class='section-heading'>Fine-tuning results</div>", unsafe_allow_html=True)
     st.caption(
         "Each row changes one setting, using practice-period results only. We keep "
@@ -1310,7 +1769,7 @@ elif nav == "Compare":
         plot_bgcolor="rgba(0,0,0,0)",
         font=dict(
             family="Inter, sans-serif",
-            color="#f4f7f5" if theme_mode == "Glass" else "#1c2b2e",
+            color="#1c2b2e",
         ),
     )
     st.plotly_chart(
@@ -1364,6 +1823,7 @@ elif nav == "Compare":
             factor_rows.round(3),
             hide_index=True,
             width="stretch",
+            height="content",
             alt=f"Practice-period tuning results for {friendly_factor.lower()}",
         )
 
@@ -1402,7 +1862,7 @@ else:
     )
 
     st.markdown("<div class='section-heading'>Do the reasons hold up?</div>", unsafe_allow_html=True)
-    audit = cached_test_group_audit()
+    audit, collective_audit = cached_test_group_audit()
     additivity_error = audit["Additivity error (rentals)"].abs()
     maximum_mismatch = float(additivity_error.max())
     mismatch_value = (
@@ -1449,6 +1909,36 @@ else:
     st.caption(
         "Claimed and re-run sizes can differ because the reasons interact with one another."
     )
+    if not collective_audit.empty:
+        collective_metrics = st.columns(2)
+        collective_metrics[0].metric(
+            "All cited reasons at once",
+            f"{collective_audit['All-cited reference error (rentals)'].mean():.1f} rentals",
+            f"Average distance from the reference after changing every cited input "
+            f"together; n={len(collective_audit)} peak hours.",
+            help="All feature groups named in each peak explanation are reset to their reference values together.",
+            border=True,
+        )
+        deletion_checks = collective_audit[
+            "Top reason beats random deletion"
+        ].dropna()
+        top_reason_rate = (
+            float(deletion_checks.astype(bool).mean() * 100)
+            if not deletion_checks.empty
+            else None
+        )
+        collective_metrics[1].metric(
+            "Top cited reason vs random group",
+            f"{top_reason_rate:.0f}%"
+            if top_reason_rate is not None
+            else "Not applicable",
+            f"Top reason moved closer to the reference more than a random group in "
+            f"{len(deletion_checks)} paired peak checks.",
+            help="Reports the share of paired peak checks where removing the top cited reason reduced the reference gap more than removing a randomly chosen other group.",
+            border=True,
+        )
+    else:
+        st.info("No material reason groups were cited for the final-check peaks.")
     group_summary = summarize_group_counterfactuals(
         audit.rename(
             columns={
@@ -1485,6 +1975,7 @@ else:
         group_summary_view,
         hide_index=True,
         width="stretch",
+        height="content",
         alt="How often cited reasons point in the same direction, and how closely sizes agree",
     )
     with st.expander("All final-check reason comparisons"):
@@ -1510,6 +2001,7 @@ else:
             audit_view,
             hide_index=True,
             width="stretch",
+            height="content",
             alt="Claimed and re-run reason sizes for each final-check peak",
         )
 
@@ -1640,9 +2132,8 @@ else:
     st.markdown("<div class='section-heading'>Known before the forecast</div>", unsafe_allow_html=True)
     st.markdown(
         "• Calendar details and rental counts observed through the previous day.<br>"
-        "• Weather: the operational forecasts use no weather measurements; the "
-        "reliability check may describe the latest weather already observed.<br>"
-        "• Tomorrow's weather is unknown and is never used.",
+        "• Past weather summaries only; the simple baseline ignores weather.<br>"
+        "• No same-day or future weather. Tomorrow's weather is unknown.",
         unsafe_allow_html=True,
     )
     if st.button(
@@ -1657,9 +2148,10 @@ else:
     if poisoning_result and poisoning_result["target_date"] == pd.Timestamp(selected_date):
         if poisoning_result["passed"]:
             st.success(
-                f"Passed for {pd.Timestamp(selected_date):%Y-%m-%d}: changing future "
+                f"PASS for {pd.Timestamp(selected_date):%Y-%m-%d}: changing future "
                 f"rentals and weather left all {poisoning_result['features_checked']} "
-                "forecast-time inputs unchanged."
+                "forecast-time inputs unchanged.",
+                title="Forecast-time input check passed",
             )
         else:
             st.error(

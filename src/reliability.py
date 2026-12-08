@@ -14,6 +14,13 @@ RARE_WEATHER_FREQUENCY = 0.05
 ABNORMAL_DEMAND_RATIO = 0.60
 
 
+def is_holiday_season(target_date: str | date | pd.Timestamp) -> bool:
+    target = pd.Timestamp(target_date)
+    return (target.month == 12 and target.day >= 24) or (
+        target.month == 1 and target.day <= 1
+    )
+
+
 def _complete_daily_demand(frame: pd.DataFrame) -> pd.DataFrame:
     required = {"datetime", "cnt", "holiday"}
     missing = required - set(frame.columns)
@@ -169,6 +176,17 @@ def forecast_time_signals(
     prior_week_abnormal = bool(
         prior_week_ratio is not None and prior_week_ratio < ABNORMAL_DEMAND_RATIO
     )
+    if "workingday" in raw:
+        workday_frame = raw.loc[:, ["datetime", "workingday"]].copy()
+        workday_frame["date"] = pd.to_datetime(
+            workday_frame["datetime"]
+        ).dt.normalize()
+        workingday_by_date = workday_frame.groupby("date")["workingday"].first()
+    else:
+        workingday_by_date = pd.Series(dtype=int)
+    prior_week_workday = bool(
+        workingday_by_date.get(prior_week_date, int(prior_week_date.day_of_week < 5))
+    )
 
     last_weather: int | None = None
     weather_frequency: float | None = None
@@ -207,6 +225,8 @@ def forecast_time_signals(
     return {
         "is_holiday": target_holiday,
         "adjacent_holiday": adjacent_holiday,
+        "holiday_season": is_holiday_season(target),
+        "prior_week_workday": prior_week_workday,
         "rare_recent_weather": rare_recent_weather,
         "recent_weather_code": last_weather,
         "recent_weather_frequency": weather_frequency,
@@ -221,7 +241,10 @@ def forecast_time_signals(
 def reliability_badge(
     signals: dict[str, float | int | bool | None],
 ) -> tuple[str, list[str]]:
-    calendar_signal = bool(signals["is_holiday"] or signals["adjacent_holiday"])
+    holiday_season = bool(signals.get("holiday_season", False))
+    calendar_signal = bool(
+        signals["is_holiday"] or signals["adjacent_holiday"] or holiday_season
+    )
     rare_weather = bool(signals["rare_recent_weather"])
     abnormal_demand = bool(signals["abnormal_recent_demand"])
     abnormal_prior_week = bool(signals.get("abnormal_prior_week_demand", False))
@@ -240,7 +263,9 @@ def reliability_badge(
 
     reasons: list[str] = []
     if calendar_signal:
-        if signals["is_holiday"]:
+        if holiday_season:
+            reasons.append("The date falls in the known Dec 24-Jan 1 holiday season.")
+        elif signals["is_holiday"]:
             reasons.append("The forecast date is a known holiday.")
         else:
             reasons.append("The forecast date is adjacent to a known holiday.")
@@ -266,6 +291,37 @@ def reliability_badge(
     if not reasons:
         reasons.append("No advance holiday, rare-weather, or abnormal-demand signal was detected.")
     return level, reasons
+
+
+def holiday_backtest_summary(
+    backtest: pd.DataFrame,
+) -> dict[str, float | int]:
+    required = {
+        "daily_absolute_error_percent",
+        "daily_signed_error_percent",
+        "peak_signed_error_percent",
+    }
+    missing = required - set(backtest.columns)
+    if missing:
+        raise ValueError(f"Holiday backtest is missing columns: {sorted(missing)}")
+    valid = backtest.dropna(subset=sorted(required))
+    if valid.empty:
+        raise ValueError("Holiday backtest contains no complete observed days.")
+    return {
+        "days": int(len(valid)),
+        "mean_absolute_daily_error_percent": float(
+            valid["daily_absolute_error_percent"].mean()
+        ),
+        "mean_signed_daily_error_percent": float(
+            valid["daily_signed_error_percent"].mean()
+        ),
+        "mean_signed_peak_error_percent": float(
+            valid["peak_signed_error_percent"].mean()
+        ),
+        "median_signed_peak_error_percent": float(
+            valid["peak_signed_error_percent"].median()
+        ),
+    }
 
 
 def validation_error_evidence(

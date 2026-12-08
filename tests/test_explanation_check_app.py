@@ -34,45 +34,75 @@ def _visible_text(app: AppTest) -> str:
     return "\n".join(parts)
 
 
-def test_all_tabs_render_in_both_themes_and_follow_sidebar_date() -> None:
+def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     app_path = Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"
     started = time.perf_counter()
     app = AppTest.from_file(app_path, default_timeout=120).run()
     initial_load = time.perf_counter() - started
     assert not app.exception
     assert initial_load < 8
+    assert list(app.get_by_key("model_choice").options) == [
+        "Best model (CatBoost)",
+        "Simple baseline (Seasonal Profile)",
+    ]
     started = time.perf_counter()
     app.run(timeout=120)
     assert time.perf_counter() - started < 3
-    app.get_by_key("forecast_date").set_value(date(2012, 12, 5)).run(timeout=120)
+    app.get_by_key("forecast_date").set_value(date(2012, 12, 25)).run(timeout=120)
 
-    for theme in ["Clean", "Glass"]:
-        app.get_by_key("theme_mode").set_value(theme).run(timeout=120)
+    for page in ["Forecast", "Compare", "Explanation check"]:
+        app.get_by_key("main_page").set_value(page).run(timeout=120)
         assert not app.exception
-        for page in ["Forecast", "Compare", "Audit"]:
-            app.get_by_key("main_page").set_value(page).run(timeout=120)
-            assert not app.exception
-            visible = _visible_text(app)
-            banned_tokens = [
-                "shap",
-                "lag_168",
-                "same_weekday_hour_mean",
-                "weathersit",
-                "prior_week_weather",
-                "model assigns that difference",
-                "None",
-                "nan",
-            ]
-            for token in banned_tokens:
-                assert re.search(re.escape(token), visible, re.IGNORECASE) is None
+        visible = _visible_text(app)
+        banned_tokens = [
+            "shap",
+            "lag_168",
+            "same_weekday_hour_mean",
+            "weathersit",
+            "prior_week_weather",
+            "model assigns that difference",
+            "None",
+            "nan",
+        ]
+        for token in banned_tokens:
+            assert re.search(re.escape(token), visible, re.IGNORECASE) is None
+        assert "Glass" not in visible
+        assert "Theme" not in visible
+        if page == "Compare":
+            assert any("Settings" in frame.value.columns for frame in app.dataframe)
+            assert any("Leakage-safe" in frame.value.columns for frame in app.dataframe)
+            assert "23 light rain/snow hours versus 69" in visible
+            assert "well inside the 10-minute limit" in visible
 
     subtitle = next(
         element.value
         for element in app.markdown
         if "Selected sidebar date:" in element.value
     )
-    assert "Wednesday, 05 December 2012" in subtitle
-    assert app.get_by_key("forecast_date").value == date(2012, 12, 5)
+    assert "Tuesday, 25 December 2012" in subtitle
+    assert app.get_by_key("forecast_date").value == date(2012, 12, 25)
+    app.get_by_key("main_page").set_value("Forecast").run(timeout=120)
+    visible = _visible_text(app)
+    assert "Forecast at a glance" in visible
+    assert "Actual (for checking)" in visible
+    assert "Predicted peak hour" in visible or "Peak-hour check" in visible
+    assert "Predicted peak windows" in visible
+    assert "Actual rentals:" in visible
+    assert "Public holiday" in visible
+    assert "Holiday evidence from earlier 2012 days" in visible
+    assert "19.5%" in visible
+    assert "41% on average" in visible
+    assert "smaller top-ups" in visible
+    assert "Observed weather that day:" in visible
+    assert "recorded weather was" in visible
+    catboost_expected_total = next(
+        metric.value for metric in app.metric if metric.label == "Expected rentals"
+    )
+    catboost_test_mae = next(
+        metric.value for metric in app.metric if metric.label == "Average miss (MAE)"
+    )
+    catboost_explanation = "\n".join(element.value for element in app.markdown)
+    app.get_by_key("main_page").set_value("Explanation check").run(timeout=120)
     assert any(
         metric.label == "Explanation mismatch"
         and metric.value == "< 0.000001 rentals"
@@ -82,6 +112,14 @@ def test_all_tabs_render_in_both_themes_and_follow_sidebar_date() -> None:
         "Reasons add to the exact forecast difference."
         in element.value
         for element in app.success
+    )
+    assert any(
+        metric.label == "All cited reasons at once"
+        for metric in app.metric
+    )
+    assert any(
+        metric.label == "Top cited reason vs random group"
+        for metric in app.metric
     )
     what_if = next(
         element.value
@@ -99,7 +137,25 @@ def test_all_tabs_render_in_both_themes_and_follow_sidebar_date() -> None:
     ).run(timeout=120)
     app.get_by_key("main_page").set_value("Forecast").run(timeout=120)
     assert not app.exception
+    baseline_expected_total = next(
+        metric.value for metric in app.metric if metric.label == "Expected rentals"
+    )
+    baseline_test_mae = next(
+        metric.value for metric in app.metric if metric.label == "Average miss (MAE)"
+    )
+    baseline_explanation = "\n".join(element.value for element in app.markdown)
+    assert baseline_expected_total != catboost_expected_total
+    assert baseline_test_mae != catboost_test_mae
+    assert baseline_explanation != catboost_explanation
     assert any(
         "averages the previous four same-hour observations" in element.value
         for element in app.markdown
     )
+    app.get_by_key("main_page").set_value("Explanation check").run(timeout=120)
+    assert any(
+        "does not adjust for holidays, weather, or trends" in element.value
+        for element in app.markdown
+    )
+    app.get_by_key("future_poisoning_test").click().run(timeout=120)
+    assert not app.exception
+    assert any(element.value.startswith("PASS for ") for element in app.success)

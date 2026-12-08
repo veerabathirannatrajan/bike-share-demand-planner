@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from reliability import (  # noqa: E402
     abnormal_demand_dates,
     forecast_time_signals,
+    holiday_backtest_summary,
     reliability_badge,
     validation_band_report,
 )
@@ -29,6 +30,7 @@ def _raw_history(start: str, days: int) -> pd.DataFrame:
                     "cnt": 100 + hour,
                     "holiday": 0,
                     "weathersit": 1,
+                    "workingday": int(day.day_of_week < 5),
                 }
             )
     return pd.DataFrame(rows)
@@ -123,3 +125,56 @@ def test_prior_week_abnormal_demand_flags_november_6_and_excludes_october_30() -
     assert pd.Timestamp("2012-10-30") not in references
     assert len(references) == 8
     assert max(references) == pd.Timestamp("2012-10-23")
+
+
+def test_holiday_season_flags_requested_dates_and_keeps_december_22_distinct() -> None:
+    root = Path(__file__).resolve().parents[1]
+    raw = load_hourly_data(root)
+    training = pd.read_csv(root / "data" / "processed" / "train.csv")
+    training["datetime"] = pd.to_datetime(training["datetime"])
+
+    expected = {
+        "2012-12-22": ("Medium", False),
+        "2012-12-24": ("Low", True),
+        "2012-12-26": ("Low", True),
+        "2012-12-27": ("Low", True),
+        "2012-12-29": ("Low", True),
+        "2012-12-31": ("Low", True),
+    }
+    for day, (level, is_season) in expected.items():
+        signals = forecast_time_signals(raw, day, training)
+        assert reliability_badge(signals)[0] == level
+        assert signals["holiday_season"] is is_season
+
+
+def test_holiday_backtest_summary_reports_error_and_signed_bias() -> None:
+    summary = holiday_backtest_summary(
+        pd.DataFrame(
+            {
+                "daily_absolute_error_percent": [10.0, 30.0],
+                "daily_signed_error_percent": [10.0, -20.0],
+                "peak_signed_error_percent": [20.0, 40.0],
+            }
+        )
+    )
+
+    assert summary == {
+        "days": 2,
+        "mean_absolute_daily_error_percent": 20.0,
+        "mean_signed_daily_error_percent": -5.0,
+        "mean_signed_peak_error_percent": 30.0,
+        "median_signed_peak_error_percent": 30.0,
+    }
+
+
+def test_holiday_backtest_artifact_is_out_of_sample_and_matches_measured_evidence() -> None:
+    root = Path(__file__).resolve().parents[1]
+    backtest = pd.read_csv(root / "outputs" / "holiday_backtest.csv")
+
+    summary = holiday_backtest_summary(backtest)
+
+    assert summary["days"] == 8
+    assert summary["mean_absolute_daily_error_percent"] == pytest.approx(19.5, abs=0.05)
+    assert summary["mean_signed_daily_error_percent"] == pytest.approx(8.6, abs=0.05)
+    assert summary["mean_signed_peak_error_percent"] == pytest.approx(40.6, abs=0.05)
+    assert backtest["training_rows"].gt(0).all()

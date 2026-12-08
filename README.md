@@ -1,6 +1,6 @@
 # Bike-share demand planner
 
-This project forecasts hourly Capital Bikeshare rentals one calendar day at a time. The Streamlit app has Forecast, Compare, and Audit views. CatBoost is the operational selection; the other rows are transparent benchmarks or diagnostic comparisons.
+This project forecasts hourly Capital Bikeshare rentals one calendar day at a time. The Streamlit app has Forecast, Compare, and Explanation check views. The operational selector offers Best model (CatBoost) and Simple baseline (Seasonal Profile); other models remain diagnostic comparisons.
 
 ## Forecast protocol and leakage safety
 
@@ -14,7 +14,7 @@ The chronological splits are fixed:
 
 Model comparisons and tuning use validation only. Test metrics are post-selection reporting. Each test date has 24 forecast rows; the final test includes 670 observed hourly targets out of 672 possible hours, and missing actuals remain unknown and are omitted from error metrics.
 
-Each day is forecast using information available before that day. Observed counts are revealed only after the daily forecast; a missing historical hour is represented by its prior forecast. Target components (`casual`, `registered`) are excluded. Production weather inputs are disabled because tomorrow's observed weather is unknown. The expanded validation experiment includes past-only weather modes. A separate oracle row intentionally uses the target day's observed weather for diagnosis only; it is marked unusable, leakage-unsafe, and cannot be selected.
+Each day is forecast using information available before that day. Observed counts are revealed only after the daily forecast; a missing historical hour is represented by its prior forecast. Target components (`casual`, `registered`) are excluded. Target-day weather is never used; any past-weather signals are computed only from observations before the forecast date. The expanded validation experiment includes past-only weather modes. A separate oracle row intentionally uses the target day's observed weather for diagnosis only; it is marked unusable, leakage-unsafe, and cannot be selected.
 
 The submission verifier checks split boundaries and output contracts, and runs a future-poisoning test to confirm future counts and weather cannot change forecast inputs.
 
@@ -47,46 +47,51 @@ Validation planning bands covered 84.48% of 670 observed hours overall: 79.89% o
 
 The same-weekday demand check uses only training history available by the forecast date. On October 29 and 30, the latest complete day (October 28) made the recent-demand signal unusual, so both dates receive Medium reliability; neither prior week was unusually low. For November 6, October 30 had 1,096 rentals versus a 4,687-rental Tuesday training baseline (23.4%), flagging a low prior-week signal. October 29 and 30 are excluded from November 6's reference; the eight eligible Tuesdays run from September 4 through October 23.
 
+The calendar-based holiday season is December 24-January 1. December 22 is Medium reliability; December 24, 26, 27, 29, and 31 are Low. Eight complete earlier-2012 public holidays provide out-of-sample evidence: mean daily-total absolute error was 19.5%, signed bias was +8.6% (overprediction), and predicted-peak-hour signed bias was +40.6%. These figures describe a small historical sample, not a guarantee.
+
 ## Explanations and operator workflow
 
 - The CatBoost typical-day reference is the model's average output on the previous eight available non-holiday days with the same weekday. Operator text cites only effects of at least 15 rentals and uses plain-language driver groups. Peak-hour group effects are checked for additivity. SHAP describes raw model output before nonnegative clipping; attributions are not causal.
 - The day summary compares its forecast total with that reference and lists the three largest positive and two largest negative drivers.
-- Seasonal Profile is explained from its actual mechanism: the average for the same hour over the previous four weeks. It does not account for holidays or weather.
+- Seasonal Profile is explained from its actual mechanism: the average for the same hour over the previous four weeks. It ignores holidays, weather, and trends.
 - SARIMAX is explained from its weekly/daily Fourier terms and known-ahead calendar regressors; it does not use weather or provide CatBoost-style feature attributions.
-- Audit follows the sidebar date, reports explanation mismatch, checks cited driver counterfactuals across test days, and offers a live future-poisoning check. Counterfactual sizes may differ from text because model factors interact.
+- Explanation check follows the sidebar date, reports additivity and cited-reason counterfactuals, checks all cited reasons together and top-reason deletion against a random group, and offers a live future-poisoning check. Counterfactual sizes may differ from text because model factors interact.
 - Recommendations use forecast peaks, comparison with a typical day, and the reliability badge. Unusual days prompt a 7 AM re-check.
 - Forecast error cards compare the selected model with Seasonal Profile over the same selected window and show selected-day MAE/RMSE. The default window is Final test period.
+- A collapsed after-the-fact review is the only dashboard section that shows same-day weather. Compare includes daily selected-model and baseline errors across the 28-day final test: December 22-31 accounts for 49.0% of CatBoost's and 65.4% of Seasonal Profile's total absolute test error.
 
 ## Dashboard appearance and screenshots
 
-The sidebar offers Clean and Glass themes. Clean uses a warm cream canvas, white cards, teal headings, and system font fallbacks so the dashboard remains usable offline. Glass uses translucent cards over a dark teal gradient. Both themes keep the same forecast artifacts and behavior.
+The dashboard uses a single Clean appearance: a warm cream canvas, white cards, teal headings, and system font fallbacks so it remains usable offline.
 
-| Clean | Glass |
-|---|---|
-| ![Forecast dashboard in Clean theme](docs/dashboard-clean.png) | ![Forecast dashboard in Glass theme](docs/dashboard-glass.png) |
+![Forecast dashboard in the Clean appearance](docs/dashboard-clean.png)
 
 The sidebar's small Vino scooter model is by minghauLoh, sourced from [Sketchfab](https://sketchfab.com/3d-models/vino-2205f4e69bc64df3aab03c71ab9d7492), and distributed under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
+The recording flow is in the [demo video script](reports/demo_script.md).
+
 ## Setup and commands
 
-Use Python with the project environment. From the project root in PowerShell:
+Create a fresh Python 3.14 environment from the project root in PowerShell:
 
 ```powershell
-venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-venv\Scripts\python.exe -m pytest -q tests
-venv\Scripts\python.exe scripts\verify_submission.py
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts\verify_submission.py
+.\.venv\Scripts\python.exe -m pytest -q tests\test_explanation_check_app.py
 ```
 
 Rebuild forecasts and model artifacts when changing the pipeline:
 
 ```powershell
-venv\Scripts\python.exe src\run_pipeline.py
+.\.venv\Scripts\python.exe src\run_pipeline.py
 ```
 
 Run the dashboard:
 
 ```powershell
-venv\Scripts\streamlit.exe run app\streamlit_app.py
+.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py
 ```
 
 ## Main artifacts
@@ -95,6 +100,7 @@ venv\Scripts\streamlit.exe run app\streamlit_app.py
 - `outputs\tuning_results.csv` — validation-only one-factor tuning table and noise intervals.
 - `outputs\final_test_forecasts.csv` — 672 hourly forecasts with actual-availability flags.
 - `outputs\catboost_validation.csv` — rolling validation forecasts used for reliability calibration.
+- `outputs\holiday_backtest.csv` — earlier-2012 out-of-sample public-holiday evidence.
 - `outputs\pipeline_metadata.json` — fixed split dates, selected settings, metrics, and test coverage counts.
 - `models\catboost_model.cbm` — final selected model, fit only on labels available before the test period.
 

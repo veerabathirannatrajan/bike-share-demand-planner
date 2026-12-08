@@ -1,29 +1,20 @@
-"""Theme styles for the operator dashboard."""
+"""Clean theme styles for the operator dashboard."""
 
 from __future__ import annotations
 
 
-def theme_styles(theme: str) -> str:
-    if theme not in {"Clean", "Glass"}:
-        raise ValueError(f"Unknown dashboard theme: {theme}")
-
-    glass = theme == "Glass"
-    page_background = (
-        "radial-gradient(circle at 85% 0%, rgba(47,184,176,.25), transparent 30%), "
-        "linear-gradient(145deg, #082f36, #0f3d44 55%, #173f48)"
-        if glass
-        else "#f6f1e7"
-    )
-    text = "#f4f7f5" if glass else "#1c2b2e"
-    heading = "#f4f7f5" if glass else "#0f3d44"
-    muted = "#bed0ce" if glass else "#5d7276"
-    positive = "#69dba0" if glass else "#2e9e6b"
-    negative = "#ff8b8b" if glass else "#d64545"
-    surface = "rgba(255,255,255,.07)" if glass else "#ffffff"
-    control_surface = "rgba(255,255,255,.12)" if glass else "#f6f1e7"
-    border = "rgba(255,255,255,.16)" if glass else "#e4e9e6"
-    shadow = "0 12px 32px rgba(0,0,0,.18)" if glass else "0 8px 26px rgba(15,61,68,.08)"
-    blur = "backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);" if glass else ""
+def theme_styles() -> str:
+    page_background = "#f6f1e7"
+    text = "#1c2b2e"
+    heading = "#0f3d44"
+    muted = "#5d7276"
+    positive = "#2e9e6b"
+    negative = "#d64545"
+    surface = "#ffffff"
+    control_surface = "#f6f1e7"
+    border = "#e4e9e6"
+    shadow = "0 8px 26px rgba(15,61,68,.08)"
+    blur = ""
 
     return f"""
     <style>
@@ -103,20 +94,18 @@ def theme_styles(theme: str) -> str:
     .operator-delta-positive {{ color: {positive}; font-size: .9rem; margin: 0; }}
     .operator-delta-negative {{ color: {negative}; font-size: .9rem; margin: 0; }}
     .recommendation {{
-        background: {"rgba(47,184,176,.16)" if glass else "#e7f4ef"};
-        border: 1px solid {"rgba(47,184,176,.45)" if glass else "#b8dfd0"};
+        background: #e7f4ef;
+        border: 1px solid #b8dfd0;
         border-radius: 16px; padding: 1.15rem 1.35rem; color: {text};
     }}
-    .st-key-main_page [role="radiogroup"],
-    .st-key-theme_mode [role="radiogroup"] {{
+    .st-key-main_page [role="radiogroup"] {{
         gap: .45rem;
         padding: .35rem;
         border-radius: 999px;
         background: {surface};
         border: 1px solid {border};
     }}
-    .st-key-main_page button[data-variant="segmented_control"],
-    .st-key-theme_mode button[data-variant="segmented_control"] {{
+    .st-key-main_page button[data-variant="segmented_control"] {{
         min-height: 2.8rem;
         border-radius: 999px;
         padding: .45rem 1.1rem;
@@ -124,17 +113,14 @@ def theme_styles(theme: str) -> str:
         color: {text};
         font-size: 1rem;
     }}
-    .st-key-main_page button[data-variant="segmented_control"] [data-testid="stMarkdownContainer"] p,
-    .st-key-theme_mode button[data-variant="segmented_control"] [data-testid="stMarkdownContainer"] p {{
+    .st-key-main_page button[data-variant="segmented_control"] [data-testid="stMarkdownContainer"] p {{
         color: {text};
     }}
-    .st-key-main_page button[data-variant="segmented_control"][aria-checked="true"],
-    .st-key-theme_mode button[data-variant="segmented_control"][aria-checked="true"] {{
+    .st-key-main_page button[data-variant="segmented_control"][aria-checked="true"] {{
         background: #2fb8b0;
         color: #0f3d44;
     }}
-    .st-key-main_page button[data-variant="segmented_control"][aria-checked="true"] [data-testid="stMarkdownContainer"] p,
-    .st-key-theme_mode button[data-variant="segmented_control"][aria-checked="true"] [data-testid="stMarkdownContainer"] p {{
+    .st-key-main_page button[data-variant="segmented_control"][aria-checked="true"] [data-testid="stMarkdownContainer"] p {{
         color: #0f3d44;
     }}
     .stTabs [data-baseweb="tab-list"] {{

@@ -266,6 +266,40 @@ def _reason_sentences(
     ]
 
 
+def _reason_bullets(
+    effects: Mapping[str, float],
+    target_date: str | date | pd.Timestamp,
+    reference_dates: Sequence[pd.Timestamp] | None,
+) -> list[str]:
+    cited_effects = cited_driver_effects(effects)
+    lines = [
+        f"- **About {abs(round_rentals_to_ten(value)):,} "
+        f"{'more' if value > 0 else 'fewer'} rentals** because "
+        f"{_reason_phrase(group, value, target_date, reference_dates)}."
+        for group, value in cited_effects.items()
+    ]
+    other_effect = sum(
+        float(value)
+        for group, value in effects.items()
+        if group not in cited_effects
+    )
+    if any(group not in cited_effects for group in effects):
+        rounded_other_effect = round_rentals_to_ten(other_effect)
+        if rounded_other_effect:
+            lines.append(
+                f"- **Other small factors:** about "
+                f"{abs(rounded_other_effect):,} "
+                f"{'more' if rounded_other_effect > 0 else 'fewer'} rentals combined."
+            )
+        else:
+            lines.append(
+                "- **Other small factors:** no net difference when combined."
+            )
+    elif not lines:
+        lines.append("- No single reason was large enough to call out.")
+    return lines
+
+
 def round_rentals_to_ten(value: float) -> int:
     tens = (Decimal(str(value)) / Decimal(10)).quantize(
         Decimal("1"),
@@ -306,7 +340,7 @@ def day_level_paragraph(
     elif model_name == "Seasonal Profile":
         paragraph += (
             " It averages the previous four same-hour observations and does not "
-            "adjust for holidays or weather."
+            "adjust for holidays, weather, or trends."
         )
     elif model_name == "SARIMAX":
         paragraph += (
@@ -332,18 +366,16 @@ def grouped_peak_paragraph(
     day_average_prediction: float | None = None,
 ) -> str:
     delta = selected_prediction - reference_prediction
-    reasons = _reason_sentences(
+    reasons = _reason_bullets(
         effects,
         target_date or pd.Timestamp.today().normalize(),
         reference_dates,
     )
-    day_reasons = _reason_sentences(
+    day_reasons = _reason_bullets(
         within_day_effects or {},
         target_date or pd.Timestamp.today().normalize(),
         reference_dates,
     )
-    day_reason_text = "; ".join(day_reasons) or "no single reason was large enough to call out"
-    reason_text = "; ".join(reasons) or "no single reason was large enough to call out"
     typical_difference = round_rentals_to_ten(delta)
     typical_direction = "more" if typical_difference >= 0 else "fewer"
     day_difference = selected_prediction - (
@@ -354,16 +386,23 @@ def grouped_peak_paragraph(
         if day_average_prediction is not None
         else 0
     )
-    return (
-        f"Why {hour_label} is a peak: compared with the day's average hourly output "
-        f"of about {day_average:,}, it is about "
-        f"{abs(round_rentals_to_ten(day_difference)):,} "
-        f"{'higher' if day_difference >= 0 else 'lower'}. Main reasons: "
-        f"{day_reason_text}. Against a typical same-weekday {hour_label}, "
-        f"about {round_rentals_to_ten(selected_prediction):,} rentals are expected, "
-        f"{abs(typical_difference):,} {typical_direction} than the reference of "
-        f"about {round_rentals_to_ten(reference_prediction):,}. Main changes from that "
-        f"reference: {reason_text}."
+    net_difference = round_rentals_to_ten(delta)
+    net_direction = "more" if net_difference >= 0 else "fewer"
+    return "\n".join(
+        [
+            f"**Why {hour_label} is a peak:** compared with the day's average hourly "
+            f"output of about {day_average:,}, it is about "
+            f"{abs(round_rentals_to_ten(day_difference)):,} "
+            f"{'higher' if day_difference >= 0 else 'lower'}.",
+            *day_reasons,
+            f"**Compared with a typical same-weekday {hour_label}:** about "
+            f"{round_rentals_to_ten(selected_prediction):,} rentals are expected, "
+            f"{abs(typical_difference):,} {typical_direction} than the reference of "
+            f"about {round_rentals_to_ten(reference_prediction):,}.",
+            *reasons,
+            f"- **Net difference:** about {abs(net_difference):,} {net_direction} "
+            "rentals than the reference.",
+        ]
     )
 
 
@@ -378,7 +417,7 @@ def direct_model_peak_paragraph(
     if model_name == "Seasonal Profile":
         mechanism = (
             "It averages the previous four same-hour observations and does not "
-            "adjust for holidays or weather."
+            "adjust for holidays, weather, or trends."
         )
     elif model_name == "SARIMAX":
         mechanism = (
