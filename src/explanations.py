@@ -1,4 +1,4 @@
-"""Operator-facing explanations grounded in model outputs and SHAP values."""
+"""Operator-facing explanations grounded in model outputs."""
 
 from __future__ import annotations
 
@@ -26,35 +26,37 @@ DRIVER_GROUPS: dict[str, tuple[str, ...]] = {
         "weekend",
         "holiday",
         "workingday",
-        "season",
     ),
-    "Same time last week": (
+    "Same hour in previous weeks": (
         "lag_168",
         "lag_336",
         "lag_504",
+        "same_hour_mean_4w",
+        "same_hour_mean_8w",
+        "same_hour_median_8w",
         "same_weekday_hour_mean_4w",
         "same_weekday_hour_mean_8w",
         "same_weekday_last_week_total",
     ),
-    "Recent demand": (
+    "Same hour yesterday and the day before": (
         "lag_24",
         "lag_48",
+        "hour_share_previous_day",
+    ),
+    "Overall recent demand level and trend": (
         "lag_72",
         "mean_24h",
         "mean_7d",
         "median_7d",
         "trend_24h_vs_7d",
-        "same_hour_mean_4w",
-        "same_hour_mean_8w",
-        "same_hour_median_8w",
         "previous_day_total",
         "previous_week_total",
-        "hour_share_previous_day",
         "hour_share_four_week_profile",
         "recent_level_change",
         "week_level_change",
     ),
     "Time of year": (
+        "season",
         "month",
         "day",
         "year",
@@ -240,9 +242,9 @@ def _reason_phrase(
     descriptions = {
         "Time of day": "this hour is usually busier" if effect > 0 else "this hour is usually quieter",
         "Day type": "this weekday and calendar pattern usually brings more rentals" if effect > 0 else "this weekday and calendar pattern usually brings fewer rentals",
-        "Same time last week": "demand around this time last week was higher" if effect > 0 else "demand around this time last week was lower",
-        "Recent demand": "recent rental activity was stronger" if effect > 0 else "recent rental activity was weaker",
-        "Recent weather": "recently observed weather patterns are linked with more rentals" if effect > 0 else "recently observed weather patterns are linked with fewer rentals",
+        "Same hour in previous weeks": "this hour has been busier in previous weeks" if effect > 0 else "this hour has been quieter in previous weeks",
+        "Same hour yesterday and the day before": "this hour was busier yesterday and on the day before" if effect > 0 else "this hour was quieter yesterday and on the day before",
+        "Overall recent demand level and trend": "overall demand levels and trend pointed higher" if effect > 0 else "overall demand levels and trend pointed lower",
     }
     return descriptions.get(
         group,
@@ -270,6 +272,7 @@ def _reason_bullets(
     effects: Mapping[str, float],
     target_date: str | date | pd.Timestamp,
     reference_dates: Sequence[pd.Timestamp] | None,
+    net_difference: float,
 ) -> list[str]:
     cited_effects = cited_driver_effects(effects)
     lines = [
@@ -278,13 +281,12 @@ def _reason_bullets(
         f"{_reason_phrase(group, value, target_date, reference_dates)}."
         for group, value in cited_effects.items()
     ]
-    other_effect = sum(
-        float(value)
-        for group, value in effects.items()
-        if group not in cited_effects
-    )
-    if any(group not in cited_effects for group in effects):
-        rounded_other_effect = round_rentals_to_ten(other_effect)
+    if effects:
+        # Keep the displayed list additive after rounding without assigning a
+        # remainder to any individual model-driver group.
+        rounded_other_effect = round_rentals_to_ten(net_difference) - sum(
+            round_rentals_to_ten(value) for value in cited_effects.values()
+        )
         if rounded_other_effect:
             lines.append(
                 f"- **Other small factors:** about "
@@ -295,7 +297,7 @@ def _reason_bullets(
             lines.append(
                 "- **Other small factors:** no net difference when combined."
             )
-    elif not lines:
+    else:
         lines.append("- No single reason was large enough to call out.")
     return lines
 
@@ -318,7 +320,9 @@ def day_level_paragraph(
 ) -> str:
     target = pd.Timestamp(target_date)
     weekday = target.strftime("%A")
-    difference = forecast_total - reference_total
+    displayed_forecast = round_rentals_to_ten(forecast_total)
+    displayed_reference = round_rentals_to_ten(reference_total)
+    difference = displayed_forecast - displayed_reference
     direction = "more" if difference >= 0 else "fewer"
     start_date = pd.Timestamp(min(reference_dates))
     end_date = pd.Timestamp(max(reference_dates))
@@ -327,9 +331,9 @@ def day_level_paragraph(
         f"{end_date.strftime('%b')} {end_date.day}"
     )
     paragraph = (
-        f"About {round_rentals_to_ten(forecast_total):,} rentals are expected on "
+        f"About {displayed_forecast:,} rentals are expected on "
         f"{target.strftime('%A, %B')} {target.day}, compared with about "
-        f"{round_rentals_to_ten(reference_total):,} on a typical {weekday}. That reference "
+        f"{displayed_reference:,} on a typical {weekday}. That reference "
         f"is the model's average output across the eight previous eligible "
         f"{weekday}s ({date_range})."
     )
@@ -337,6 +341,17 @@ def day_level_paragraph(
         reasons = _reason_sentences(effects, target, reference_dates)
         if reasons:
             paragraph += " Main changes: " + "; ".join(reasons) + "."
+        uncited = cited_driver_effects(effects)
+        other_effect = round_rentals_to_ten(difference) - sum(
+            round_rentals_to_ten(value) for value in uncited.values()
+        )
+        if other_effect:
+            paragraph += (
+                f" Other small factors: about {abs(other_effect):,} "
+                f"{'more' if other_effect > 0 else 'fewer'} rentals combined."
+            )
+        else:
+            paragraph += " Other small factors: no net difference when combined."
     elif model_name == "Seasonal Profile":
         paragraph += (
             " It averages the previous four same-hour observations and does not "
@@ -365,21 +380,33 @@ def grouped_peak_paragraph(
     within_day_effects: Mapping[str, float] | None = None,
     day_average_prediction: float | None = None,
 ) -> str:
-    delta = selected_prediction - reference_prediction
+    displayed_prediction = round_rentals_to_ten(selected_prediction)
+    displayed_reference = round_rentals_to_ten(reference_prediction)
+    delta = displayed_prediction - displayed_reference
+    target = pd.Timestamp(target_date or pd.Timestamp.today().normalize())
     reasons = _reason_bullets(
         effects,
-        target_date or pd.Timestamp.today().normalize(),
+        target,
         reference_dates,
+        delta,
     )
     day_reasons = _reason_bullets(
         within_day_effects or {},
-        target_date or pd.Timestamp.today().normalize(),
+        target,
         reference_dates,
+        displayed_prediction
+        - (
+            round_rentals_to_ten(day_average_prediction)
+            if day_average_prediction is not None
+            else 0
+        ),
     )
-    typical_difference = round_rentals_to_ten(delta)
+    typical_difference = delta
     typical_direction = "more" if typical_difference >= 0 else "fewer"
-    day_difference = selected_prediction - (
-        day_average_prediction if day_average_prediction is not None else 0
+    day_difference = displayed_prediction - (
+        round_rentals_to_ten(day_average_prediction)
+        if day_average_prediction is not None
+        else 0
     )
     day_average = (
         round_rentals_to_ten(day_average_prediction)
@@ -390,13 +417,19 @@ def grouped_peak_paragraph(
     net_direction = "more" if net_difference >= 0 else "fewer"
     return "\n".join(
         [
-            f"**Why {hour_label} is a peak:** compared with the day's average hourly "
-            f"output of about {day_average:,}, it is about "
-            f"{abs(round_rentals_to_ten(day_difference)):,} "
+            f"**Why this hour is busy**",
+            "",
+            f"At {hour_label}, the forecast is about "
+            f"{displayed_prediction:,} rentals, compared with "
+            f"the day's average of about {day_average:,}; that is about "
+            f"{abs(day_difference):,} "
             f"{'higher' if day_difference >= 0 else 'lower'}.",
             *day_reasons,
-            f"**Compared with a typical same-weekday {hour_label}:** about "
-            f"{round_rentals_to_ten(selected_prediction):,} rentals are expected, "
+            "",
+            f"**Compared with a typical {target.strftime('%A')} at this hour**",
+            "",
+            f"About "
+            f"{displayed_prediction:,} rentals are expected, "
             f"{abs(typical_difference):,} {typical_direction} than the reference of "
             f"about {round_rentals_to_ten(reference_prediction):,}.",
             *reasons,

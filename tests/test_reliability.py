@@ -13,6 +13,7 @@ from reliability import (  # noqa: E402
     abnormal_demand_dates,
     forecast_time_signals,
     holiday_backtest_summary,
+    planning_band_half_widths,
     reliability_badge,
     validation_band_report,
 )
@@ -83,11 +84,99 @@ def test_unusual_planning_band_is_not_narrower_and_reports_coverage() -> None:
     )
 
     training = raw.loc[raw["datetime"] < dates[0]]
-    report = validation_band_report(forecast, raw, training)
+    report = validation_band_report(
+        forecast,
+        raw,
+        training,
+        report_forecast=forecast,
+    )
 
     assert report["unusual_width"] >= report["normal_width"]
     assert report["observed_rows"] == 120
     assert 0 <= report["coverage_percent"] <= 100
+    assert 0 <= report["validation_peak_coverage_percent"] <= 100
+    assert report["report_coverage"]["overall_coverage_percent"] == pytest.approx(
+        report["coverage_percent"]
+    )
+    assert set(report["width_multipliers"]) == {
+        "ordinary_peak",
+        "ordinary_off_peak",
+        "unusual_peak",
+        "unusual_off_peak",
+    }
+
+
+def test_planning_band_is_hour_scaled_and_uses_peak_specific_calibration() -> None:
+    day = pd.DataFrame(
+        {
+            "datetime": pd.date_range("2020-03-01", periods=5, freq="h"),
+            "prediction": [0.0, 100.0, 200.0, 300.0, 400.0],
+        }
+    )
+    report = {
+        "width_multipliers": {
+            "ordinary_peak": 0.1,
+            "ordinary_off_peak": 0.2,
+            "unusual_peak": 0.3,
+            "unusual_off_peak": 0.4,
+        }
+    }
+
+    widths = planning_band_half_widths(day, report, "High")
+
+    assert widths.iloc[0] == 0
+    assert widths.iloc[1] == pytest.approx(20.0)
+    assert widths.iloc[2] == pytest.approx(20.0)
+    assert widths.iloc[4] == pytest.approx(40.0)
+
+
+def test_december_4_uses_ordinary_band_and_reports_its_observed_coverage() -> None:
+    root = Path(__file__).resolve().parents[1]
+    raw = load_hourly_data(root)
+    training = pd.read_csv(
+        root / "data" / "processed" / "train.csv",
+        parse_dates=["datetime"],
+    )
+    validation = pd.read_csv(
+        root / "outputs" / "catboost_validation.csv",
+        parse_dates=["datetime"],
+    )
+    final_test = pd.read_csv(
+        root / "outputs" / "final_test_forecasts.csv",
+        parse_dates=["datetime"],
+    )
+    validation_dates = pd.to_datetime(validation["datetime"]).dt.normalize().unique()
+    test_dates = pd.to_datetime(final_test["datetime"]).dt.normalize().unique()
+    validation_signals = {
+        pd.Timestamp(day): forecast_time_signals(raw, day, training)
+        for day in validation_dates
+    }
+    test_signals = {
+        pd.Timestamp(day): forecast_time_signals(raw, day, training)
+        for day in test_dates
+    }
+
+    bands = validation_band_report(
+        validation,
+        raw,
+        training,
+        signals_by_date=validation_signals,
+        report_forecast=final_test,
+        report_signals_by_date=test_signals,
+    )
+    day = final_test.loc[
+        pd.to_datetime(final_test["datetime"]).dt.normalize()
+        == pd.Timestamp("2012-12-04")
+    ].copy()
+    level, _ = reliability_badge(test_signals[pd.Timestamp("2012-12-04")])
+    day["half_width"] = planning_band_half_widths(day, bands, level)
+    day["peak"] = day.index.isin(day.nlargest(3, "prediction").index)
+    day["covered"] = (day["prediction"] - day["cnt"]).abs() <= day["half_width"]
+
+    assert level == "High"
+    assert int(day["covered"].sum()) == 15
+    assert int(day.loc[day["peak"], "covered"].sum()) == 2
+    assert bands["report_coverage"]["observed_rows"] == 670
 
 
 def test_prior_week_abnormal_demand_flags_november_6_and_excludes_october_30() -> None:

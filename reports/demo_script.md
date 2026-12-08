@@ -2,6 +2,8 @@
 
 Target length: 3-5 minutes. Use the Clean dashboard at 1920x1080. All displayed values below come from the checked-in forecast and comparison artifacts; hourly totals use observed hours only.
 
+The best model uses no weather measurements, and the simple baseline also uses no weather measurements. Weather appears only in the reliability check as the latest observation before the forecast; no same-day or future weather is used.
+
 ## 1. Normal day: December 11, CatBoost
 
 Start on Forecast with Final test period and Best model (CatBoost). Set the date to December 11, 2012. Point out the expected total of about 4,820 rentals versus 5,501 actual rentals, the predicted 5 PM peak versus the actual 8 AM peak, and the reliability badge. Show the hourly planning band and compact peak cards. Read the day summary's typical-day reference and its plain-language reasons. Remind viewers once that these are model signals, not proven causes.

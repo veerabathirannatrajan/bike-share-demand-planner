@@ -72,8 +72,9 @@ def forecast_recommendation(
 
     forecast_total = float(day["prediction"].sum())
     difference_percent = (forecast_total - reference_total) / reference_total * 100
+    windows = rebalancing_windows(day)
     schedule: list[str] = []
-    for window in rebalancing_windows(day):
+    for window in windows:
         start = hour_label(window.start_hour)
         end = hour_label(window.end_hour)
         start_day = " the previous day" if window.starts_previous_day else ""
@@ -81,15 +82,14 @@ def forecast_recommendation(
         peak_labels = " and ".join(hour_label(hour) for hour in window.peak_hours)
         expected = round_rentals_to_ten(window.expected_rentals)
         schedule.append(
-            f"at {start}{start_day} for the {peak_labels} peak window "
+            f"- Start rebalancing at {start}{start_day} for the {peak_labels} peak window "
             f"(about {expected:,} rentals expected across those peaks; finish by "
             f"{end}{end_day})"
         )
 
-    message = "Start rebalancing " + "; then ".join(schedule) + "."
     if holiday:
         holiday_schedule = []
-        for window in rebalancing_windows(day):
+        for window in windows:
             start = pd.Timestamp("2000-01-01") + pd.Timedelta(
                 hours=window.start_hour,
                 minutes=30,
@@ -101,19 +101,32 @@ def forecast_recommendation(
                 f"peak window (about {expected:,} rentals expected across those peaks)"
             )
         return (
-            "Holiday plan: use smaller top-ups, starting 30 minutes before each "
+            "- Holiday plan: use smaller top-ups, starting 30 minutes before each "
             "forecast peak rather than an early commuter-size deployment. "
-            "Start rebalancing "
             + "; then ".join(holiday_schedule)
-            + ". Keep an extra fleet buffer and re-check at 7 AM."
+            + ".\n- Keep an extra fleet buffer and re-check at 7 AM."
         )
+    if not schedule:
+        raise ValueError("A daily forecast must contain at least one rebalancing window.")
+
+    advice: list[str] = []
     if difference_percent > 15 or reliability == "Low":
         reasons = []
         if difference_percent > 15:
             reasons.append(f"forecast demand is {difference_percent:.1f}% above typical")
         if reliability == "Low":
             reasons.append("reliability is Low")
-        message += " Add an extra fleet buffer because " + " and ".join(reasons) + "."
+        advice.append("Add an extra fleet buffer because " + " and ".join(reasons) + ".")
     if reliability != "High" or abs(difference_percent) > 15:
-        message += " Re-check the plan at 7 AM because this is an unusual day."
-    return message
+        advice.append("Re-check the plan at 7 AM because this is an unusual day.")
+    if advice:
+        extra_action = " ".join(advice)
+        if len(schedule) < 3:
+            schedule.append("- " + extra_action)
+        else:
+            schedule[-1] += ". " + extra_action
+    elif len(schedule) < 2:
+        schedule.append(
+            "- Keep the planning range in view and adjust to observed demand."
+        )
+    return "\n".join(line.rstrip(".") + "." for line in schedule[:3])

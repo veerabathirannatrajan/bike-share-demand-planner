@@ -41,6 +41,9 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     initial_load = time.perf_counter() - started
     assert not app.exception
     assert initial_load < 8
+    initial_forecast_text = _visible_text(app)
+    assert "predicted peak-hour count was" not in initial_forecast_text
+    assert "These are model signals, not proven causes." in initial_forecast_text
     assert list(app.get_by_key("model_choice").options) == [
         "Best model (CatBoost)",
         "Simple baseline (Seasonal Profile)",
@@ -49,6 +52,7 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     app.run(timeout=120)
     assert time.perf_counter() - started < 3
     app.get_by_key("forecast_date").set_value(date(2012, 12, 25)).run(timeout=120)
+    assert "predicted peak-hour count was" in _visible_text(app)
 
     for page in ["Forecast", "Compare", "Explanation check"]:
         app.get_by_key("main_page").set_value(page).run(timeout=120)
@@ -61,6 +65,7 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
             "weathersit",
             "prior_week_weather",
             "model assigns that difference",
+            "recent rental activity",
             "None",
             "nan",
         ]
@@ -84,9 +89,8 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     app.get_by_key("main_page").set_value("Forecast").run(timeout=120)
     visible = _visible_text(app)
     assert "Forecast at a glance" in visible
-    assert "Actual (for checking)" in visible
-    assert "Predicted peak hour" in visible or "Peak-hour check" in visible
-    assert "Predicted peak windows" in visible
+    assert "Actual total (for checking)" in visible
+    assert "Busiest hour (predicted)" in visible
     assert "Actual rentals:" in visible
     assert "Public holiday" in visible
     assert "Holiday evidence from earlier 2012 days" in visible
@@ -96,7 +100,7 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     assert "Observed weather that day:" in visible
     assert "recorded weather was" in visible
     catboost_expected_total = next(
-        metric.value for metric in app.metric if metric.label == "Expected rentals"
+        metric.value for metric in app.metric if metric.label == "Predicted total"
     )
     catboost_test_mae = next(
         metric.value for metric in app.metric if metric.label == "Average miss (MAE)"
@@ -131,6 +135,11 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
         r"gave [+-]\d[\d,]*\.\d rentals; direction (agrees|disagrees)\.",
         what_if,
     )
+    app.get_by_key("future_poisoning_test").click().run(timeout=120)
+    assert any(
+        element.value.startswith("PASS for Best model (CatBoost) on")
+        for element in app.success
+    )
 
     app.get_by_key("model_choice").set_value(
         "Simple baseline (Seasonal Profile)"
@@ -138,7 +147,7 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     app.get_by_key("main_page").set_value("Forecast").run(timeout=120)
     assert not app.exception
     baseline_expected_total = next(
-        metric.value for metric in app.metric if metric.label == "Expected rentals"
+        metric.value for metric in app.metric if metric.label == "Predicted total"
     )
     baseline_test_mae = next(
         metric.value for metric in app.metric if metric.label == "Average miss (MAE)"
@@ -158,4 +167,7 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     )
     app.get_by_key("future_poisoning_test").click().run(timeout=120)
     assert not app.exception
-    assert any(element.value.startswith("PASS for ") for element in app.success)
+    assert any(
+        element.value.startswith("PASS for Simple baseline (Seasonal Profile) on")
+        for element in app.success
+    )

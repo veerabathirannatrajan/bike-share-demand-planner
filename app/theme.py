@@ -30,7 +30,7 @@ def theme_styles() -> str:
     header[data-testid="stHeader"] {{ background: transparent; }}
     footer {{ visibility: hidden; }}
     [data-testid="stMarkdownContainer"] p,
-    [data-testid="stMarkdownContainer"] li {{ color: {text}; line-height: 1.55; }}
+    [data-testid="stMarkdownContainer"] li {{ color: {text}; line-height: 1.4; }}
     [data-testid="stCaptionContainer"] p {{ color: {muted}; }}
     [data-testid="stSidebar"] {{
         background: {surface};
@@ -59,11 +59,11 @@ def theme_styles() -> str:
     }}
     [data-testid="stVerticalBlockBorderWrapper"] {{ padding: .8rem; }}
     [data-testid="stMetric"] {{
-        min-height: 132px;
+        min-height: 104px;
         background: {surface};
         border: 1px solid {border};
         border-radius: 16px;
-        padding: 1rem 1.1rem;
+        padding: .7rem .8rem;
         box-shadow: {shadow};
         {blur}
     }}
@@ -88,8 +88,12 @@ def theme_styles() -> str:
     }}
     .model-pill {{ color: {text}; background: {surface}; }}
     .hero-reason {{ color: {muted}; font-size: .95rem; flex-basis: 100%; }}
-    .section-heading {{ color: {heading}; font-size: 1.4rem; font-weight: 700; margin: 1.5rem 0 .65rem; }}
+    .section-heading {{ color: {heading}; font-size: 1.4rem; font-weight: 700; margin: .6rem 0 .25rem; }}
     .card-heading {{ color: {heading}; font-size: 1.05rem; font-weight: 700; margin: .1rem 0 .3rem; }}
+    .peak-meta {{ color: {muted}; font-size: .82rem; line-height: 1.2; }}
+    [class*="st-key-peak_hour_"] [data-testid="stVerticalBlockBorderWrapper"] {{
+        padding: .35rem .55rem;
+    }}
     .operator-copy {{ color: {text}; line-height: 1.55; }}
     .operator-delta-positive {{ color: {positive}; font-size: .9rem; margin: 0; }}
     .operator-delta-negative {{ color: {negative}; font-size: .9rem; margin: 0; }}

@@ -12,6 +12,9 @@ import pandas as pd
 MIN_COMPARABLE_TRAINING_DAYS = 8
 RARE_WEATHER_FREQUENCY = 0.05
 ABNORMAL_DEMAND_RATIO = 0.60
+ORDINARY_BAND_QUANTILE = 0.80
+UNUSUAL_BAND_QUANTILE = 0.90
+PEAK_HOURS_PER_DAY = 3
 
 
 def is_holiday_season(target_date: str | date | pd.Timestamp) -> bool:
@@ -379,13 +382,16 @@ def validation_band_report(
     training_data: pd.DataFrame | None = None,
     *,
     signals_by_date: Mapping[pd.Timestamp, dict[str, float | int | bool | None]] | None = None,
-) -> dict[str, float | int]:
-    """Calibrate wider empirical bands for unusual days and measure coverage."""
+    report_forecast: pd.DataFrame | None = None,
+    report_signals_by_date: Mapping[
+        pd.Timestamp, dict[str, float | int | bool | None]
+    ] | None = None,
+) -> dict[str, object]:
+    """Calibrate validation-only hourly bands and report their observed coverage."""
 
     frame = validation_forecast.copy()
     frame["datetime"] = pd.to_datetime(frame["datetime"])
     frame["date"] = frame["datetime"].dt.normalize()
-    frame["absolute_error"] = (frame["prediction"] - frame["cnt"]).abs()
     valid = frame.dropna(subset=["cnt", "prediction"]).copy()
     if valid.empty:
         raise ValueError("Validation forecasts contain no observed rows for band calibration.")
@@ -397,31 +403,209 @@ def validation_band_report(
             if signals_by_date is not None
             else forecast_time_signals(raw, day, training_data)
         )[0]
-    valid["level"] = valid["date"].map(levels)
-    ordinary_errors = valid.loc[valid["level"] == "High", "absolute_error"]
-    unusual_errors = valid.loc[valid["level"] != "High", "absolute_error"]
-    all_errors = valid["absolute_error"]
-    normal_width = float(
-        ordinary_errors.quantile(0.80) if not ordinary_errors.empty else all_errors.quantile(0.80)
+    widths, calibration_counts = _calibrate_band_multipliers(
+        frame,
+        valid,
+        levels,
     )
-    unusual_width = float(
-        max(
-            unusual_errors.quantile(0.90) if not unusual_errors.empty else all_errors.quantile(0.90),
-            all_errors.quantile(0.90),
-            normal_width,
+    validation_coverage = _band_coverage(valid, widths, levels, frame)
+    report_coverage: dict[str, float | int] | None = None
+    if report_forecast is not None:
+        report_frame = report_forecast.copy()
+        report_frame["datetime"] = pd.to_datetime(report_frame["datetime"])
+        report_frame["date"] = report_frame["datetime"].dt.normalize()
+        report_valid = report_frame.dropna(subset=["cnt", "prediction"]).copy()
+        report_levels: dict[pd.Timestamp, str] = {}
+        for day in report_valid["date"].drop_duplicates():
+            signals = (
+                report_signals_by_date[pd.Timestamp(day)]
+                if report_signals_by_date is not None
+                else forecast_time_signals(raw, day, training_data)
+            )
+            report_levels[pd.Timestamp(day)] = reliability_badge(signals)[0]
+        report_coverage = _band_coverage(
+            report_valid,
+            widths,
+            report_levels,
+            report_frame,
         )
-    )
-    valid["band_width"] = np.where(valid["level"] == "High", normal_width, unusual_width)
-    valid["covered"] = valid["absolute_error"] <= valid["band_width"]
-    normal = valid.loc[valid["level"] == "High", "covered"]
-    unusual = valid.loc[valid["level"] != "High", "covered"]
+
+    ordinary_widths = [
+        widths["ordinary_peak"],
+        widths["ordinary_off_peak"],
+    ]
+    unusual_widths = [
+        widths["unusual_peak"],
+        widths["unusual_off_peak"],
+    ]
     return {
-        "normal_width": normal_width,
-        "unusual_width": unusual_width,
-        "coverage_percent": float(valid["covered"].mean() * 100),
-        "normal_coverage_percent": float(normal.mean() * 100) if not normal.empty else 0.0,
-        "unusual_coverage_percent": float(unusual.mean() * 100) if not unusual.empty else 0.0,
-        "observed_rows": int(len(valid)),
-        "normal_rows": int(len(normal)),
+        "width_multipliers": widths,
+        "calibration_counts": calibration_counts,
+        "normal_width": float(max(ordinary_widths)),
+        "unusual_width": float(max(unusual_widths)),
+        **{
+            f"validation_{key}": value
+            for key, value in validation_coverage.items()
+        },
+        "coverage_percent": validation_coverage["overall_coverage_percent"],
+        "normal_coverage_percent": validation_coverage[
+            "ordinary_coverage_percent"
+        ],
+        "unusual_coverage_percent": validation_coverage[
+            "unusual_coverage_percent"
+        ],
+        "observed_rows": validation_coverage["observed_rows"],
+        "normal_rows": validation_coverage["ordinary_rows"],
+        "unusual_rows": validation_coverage["unusual_rows"],
+        "report_coverage": report_coverage,
+    }
+
+
+def _calibrate_band_multipliers(
+    all_forecasts: pd.DataFrame,
+    observed_forecasts: pd.DataFrame,
+    levels: Mapping[pd.Timestamp, str],
+) -> tuple[dict[str, float], dict[str, int]]:
+    forecast = all_forecasts.loc[:, ["datetime", "prediction"]].copy()
+    forecast["datetime"] = pd.to_datetime(forecast["datetime"])
+    forecast["date"] = forecast["datetime"].dt.normalize()
+    forecast["peak"] = False
+    for _, day in forecast.groupby("date", sort=False):
+        peak_indices = day.nlargest(PEAK_HOURS_PER_DAY, "prediction").index
+        forecast.loc[peak_indices, "peak"] = True
+
+    observed = observed_forecasts.copy()
+    observed["level"] = observed["date"].map(levels)
+    observed = observed.merge(
+        forecast[["datetime", "peak"]],
+        on="datetime",
+        how="left",
+        validate="one_to_one",
+    )
+    observed["relative_error"] = (
+        (observed["prediction"] - observed["cnt"]).abs()
+        / observed["prediction"].abs().clip(lower=1.0)
+    )
+    observed["band_group"] = np.where(
+        observed["level"] == "High",
+        "ordinary",
+        "unusual",
+    ) + np.where(observed["peak"], "_peak", "_off_peak")
+
+    all_errors = observed["relative_error"]
+    widths: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for group in (
+        "ordinary_peak",
+        "ordinary_off_peak",
+        "unusual_peak",
+        "unusual_off_peak",
+    ):
+        errors = observed.loc[observed["band_group"] == group, "relative_error"]
+        counts[group] = int(len(errors))
+        if errors.empty:
+            risk_class = group.split("_", maxsplit=1)[0]
+            errors = observed.loc[
+                observed["band_group"].str.startswith(risk_class),
+                "relative_error",
+            ]
+        if errors.empty:
+            errors = all_errors
+        quantile = (
+            ORDINARY_BAND_QUANTILE
+            if group.startswith("ordinary")
+            else UNUSUAL_BAND_QUANTILE
+        )
+        widths[group] = float(errors.quantile(quantile))
+    return widths, counts
+
+
+def _band_coverage(
+    observed_forecasts: pd.DataFrame,
+    width_multipliers: Mapping[str, float],
+    levels: Mapping[pd.Timestamp, str],
+    all_forecasts: pd.DataFrame,
+) -> dict[str, float | int]:
+    if observed_forecasts.empty:
+        raise ValueError("Band coverage requires observed forecast rows.")
+    observed = observed_forecasts.copy()
+    observed["datetime"] = pd.to_datetime(observed["datetime"])
+    observed["date"] = observed["datetime"].dt.normalize()
+    observed["level"] = observed["date"].map(levels)
+    forecast = all_forecasts.loc[:, ["datetime", "prediction"]].copy()
+    forecast["datetime"] = pd.to_datetime(forecast["datetime"])
+    forecast["date"] = forecast["datetime"].dt.normalize()
+    forecast["peak"] = False
+    for _, day in forecast.groupby("date", sort=False):
+        peak_indices = day.nlargest(PEAK_HOURS_PER_DAY, "prediction").index
+        forecast.loc[peak_indices, "peak"] = True
+    observed = observed.merge(
+        forecast[["datetime", "peak"]],
+        on="datetime",
+        how="left",
+        validate="one_to_one",
+    )
+    observed["band_group"] = np.where(
+        observed["level"] == "High",
+        "ordinary",
+        "unusual",
+    ) + np.where(observed["peak"], "_peak", "_off_peak")
+    observed["half_width"] = [
+        max(0.0, float(row.prediction))
+        * float(width_multipliers[str(row.band_group)])
+        for row in observed.itertuples()
+    ]
+    observed["covered"] = (
+        (observed["prediction"] - observed["cnt"]).abs()
+        <= observed["half_width"]
+    )
+    peak = observed.loc[observed["peak"], "covered"]
+    ordinary = observed.loc[observed["level"] == "High", "covered"]
+    unusual = observed.loc[observed["level"] != "High", "covered"]
+    return {
+        "overall_coverage_percent": float(observed["covered"].mean() * 100),
+        "peak_coverage_percent": float(peak.mean() * 100) if not peak.empty else 0.0,
+        "ordinary_coverage_percent": (
+            float(ordinary.mean() * 100) if not ordinary.empty else 0.0
+        ),
+        "unusual_coverage_percent": (
+            float(unusual.mean() * 100) if not unusual.empty else 0.0
+        ),
+        "observed_rows": int(len(observed)),
+        "peak_rows": int(len(peak)),
+        "ordinary_rows": int(len(ordinary)),
         "unusual_rows": int(len(unusual)),
     }
+
+
+def planning_band_half_widths(
+    day: pd.DataFrame,
+    band_report: Mapping[str, object],
+    reliability_level: str,
+) -> pd.Series:
+    """Scale each calibrated band by its forecast and peak/risk category."""
+
+    required = {"datetime", "prediction"}
+    missing = required - set(day.columns)
+    if missing:
+        raise ValueError(f"Forecast day is missing columns: {sorted(missing)}")
+    width_multipliers = band_report.get("width_multipliers")
+    if not isinstance(width_multipliers, Mapping):
+        raise ValueError("Band report is missing calibrated width multipliers.")
+    if reliability_level not in {"High", "Medium", "Low"}:
+        raise ValueError(f"Unknown reliability level: {reliability_level}")
+    peaks = set(day.nlargest(PEAK_HOURS_PER_DAY, "prediction").index)
+    risk_class = "ordinary" if reliability_level == "High" else "unusual"
+    return pd.Series(
+        [
+            max(0.0, float(row["prediction"]))
+            * float(
+                width_multipliers[
+                    f"{risk_class}_{'peak' if index in peaks else 'off_peak'}"
+                ]
+            )
+            for index, row in day.iterrows()
+        ],
+        index=day.index,
+        dtype=float,
+    )
