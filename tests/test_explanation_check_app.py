@@ -78,6 +78,13 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
             assert any("Leakage-safe" in frame.value.columns for frame in app.dataframe)
             assert "23 light rain/snow hours versus 69" in visible
             assert "well inside the 10-minute limit" in visible
+            comparison_text = "\n".join(
+                frame.value.to_string(index=False) for frame in app.dataframe
+            )
+            assert "LightGBM" in comparison_text
+            assert "Assumed weather 2x" in comparison_text
+            assert "no real 2012 forecasts" in comparison_text
+            assert "Not selected: validation evidence was within noise" in visible
 
     subtitle = next(
         element.value

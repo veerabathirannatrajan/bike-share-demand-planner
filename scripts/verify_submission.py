@@ -141,6 +141,10 @@ def main() -> None:
         "Ridge",
         "SARIMAX",
         "Oracle weather",
+        "LightGBM",
+        "Assumed weather 1x",
+        "Assumed weather 2x",
+        "Assumed weather 3x",
     }
     require(required_models.issubset(set(comparison["Model"])), "Model comparison is missing a required model.")
     metric_columns = [
@@ -168,9 +172,23 @@ def main() -> None:
         "28-day runtime (s)",
     ]
     require(np.isfinite(comparison[numeric_metrics].to_numpy(dtype=float)).all(), "Model comparison contains non-finite metrics.")
-    operational = comparison.loc[comparison["Model"] != "Oracle weather"]
+    scenario_mask = comparison["Model"].astype(str).str.startswith("Assumed weather ")
+    operational = comparison.loc[
+        (comparison["Model"] != "Oracle weather") & ~scenario_mask
+    ]
     require(operational["Leakage safe"].astype(bool).all(), "An operational comparison model is not marked leakage-safe.")
     require(not operational["Uses weather"].astype(bool).any(), "An operational comparison model unexpectedly uses weather.")
+    weather_scenarios = comparison.loc[scenario_mask]
+    require(
+        weather_scenarios["Leakage safe"].astype(bool).all()
+        and weather_scenarios["Uses weather"].astype(bool).all()
+        and not weather_scenarios["Selected"].astype(bool).any(),
+        "Assumed-weather rows must be explicit, leakage-checked, non-selected scenarios.",
+    )
+    require(
+        not weather_scenarios["Selectable"].astype(bool).any(),
+        "An assumed-weather scenario is selectable without validation evidence.",
+    )
     oracle = comparison.loc[comparison["Model"] == "Oracle weather"].iloc[0]
     require(not bool(oracle["Leakage safe"]), "Oracle weather must be flagged as leakage-unsafe.")
     require(bool(oracle["Uses weather"]), "Oracle weather must be flagged as using weather.")
@@ -216,12 +234,20 @@ def main() -> None:
     require(selected_model["Model"] == "CatBoost", "The selected model is not CatBoost.")
     catboost_validation_mae = float(selected_model["Validation MAE"])
     require(
-        catboost_validation_mae <= float(comparison["Validation MAE"].min()) + 1e-10,
-        "Selected model is not best by validation MAE.",
+        catboost_validation_mae
+        <= float(
+            comparison.loc[
+                comparison["Selectable"].astype(bool)
+                & comparison["Leakage safe"].astype(bool),
+                "Validation MAE",
+            ].min()
+        )
+        + 1e-10,
+        "Selected model is not best by validation MAE among selectable safe models.",
     )
     print(
-        "PASS: six comparison rows include five operational/benchmark models plus "
-        "the unusable Oracle; selection uses validation only"
+        "PASS: comparison includes operational, LightGBM, assumed-weather and Oracle rows; "
+        "selection uses validation only"
     )
 
     tuning = pd.read_csv(outputs / "tuning_results.csv")

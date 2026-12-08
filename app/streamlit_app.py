@@ -1549,6 +1549,13 @@ elif nav == "Compare":
             ),
         },
     )
+    assumed_weather_rows = comparison.loc[
+        comparison["Model"].astype(str).str.startswith("Assumed weather ")
+    ]
+    for _, scenario in assumed_weather_rows.iterrows():
+        st.caption(
+            f"{scenario['Model']}: {scenario['Selection justification']}"
+        )
     selected_row = comparison.loc[comparison["Selected"]].iloc[0]
     fastest_row = comparison.loc[comparison["Leakage safe"]].sort_values(
         "28-day runtime (s)"

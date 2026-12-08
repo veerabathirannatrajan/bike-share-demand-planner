@@ -1,0 +1,91 @@
+{
+  "selection_rule": "Adopt only a leakage-safe eligible candidate with lower full-validation MAE than production CatBoost and a paired daily-MAE 95% interval wholly below zero; ties and inconclusive results keep production CatBoost. Final-test scores are not read by this mode.",
+  "selected_model": "CatBoost (production)",
+  "baseline_model": "CatBoost (production)",
+  "validation_start": "2012-11-06T00:00:00",
+  "validation_end": "2012-12-03T00:00:00",
+  "paired_bootstrap_samples": 2000,
+  "seed": 42,
+  "leakage_check": {
+    "passed": true,
+    "target_date": "2012-11-06 00:00:00",
+    "features_checked": 42,
+    "changed_features": []
+  },
+  "blend_weights_first_14_days": {
+    "CatBoost": 0.6429760583775987,
+    "LightGBM": 0.0,
+    "Ridge": 0.35702394162240114
+  },
+  "christmas_2011_backtest": {
+    "dates": 8,
+    "base_mae": 36.139893633866876,
+    "calendar_mae": 36.09654884474214,
+    "paired_daily_mae_difference": 0.011452061561947335,
+    "paired_daily_mae_95_low": -2.9266484958253316,
+    "paired_daily_mae_95_high": 3.1478544626874974,
+    "calendar_runtime_seconds": 43.471030799999426
+  },
+  "assumed_weather_validation": {
+    "Assumed weather 1x": {
+      "MAE": 44.40344289712602,
+      "RMSE": 70.52817757504602,
+      "WAPE": 21.039672096431026,
+      "rows": 670
+    },
+    "Assumed weather 2x": {
+      "MAE": 46.879267634225585,
+      "RMSE": 73.41315745415196,
+      "WAPE": 22.212791504254668,
+      "rows": 670
+    },
+    "Assumed weather 3x": {
+      "MAE": 46.07367692040702,
+      "RMSE": 72.70880947621218,
+      "WAPE": 21.831078660456928,
+      "rows": 670
+    }
+  },
+  "assumed_weather_future_poisoning": {
+    "Assumed weather 1x": {
+      "passed": true,
+      "target_date": "2012-11-06",
+      "weather_level": 1,
+      "external_weather_held_fixed": true,
+      "poisoned_target_day_columns": [
+        "cnt",
+        "weathersit",
+        "temp",
+        "hum",
+        "windspeed"
+      ]
+    },
+    "Assumed weather 2x": {
+      "passed": true,
+      "target_date": "2012-11-06",
+      "weather_level": 2,
+      "external_weather_held_fixed": true,
+      "poisoned_target_day_columns": [
+        "cnt",
+        "weathersit",
+        "temp",
+        "hum",
+        "windspeed"
+      ]
+    },
+    "Assumed weather 3x": {
+      "passed": true,
+      "target_date": "2012-11-06",
+      "weather_level": 3,
+      "external_weather_held_fixed": true,
+      "poisoned_target_day_columns": [
+        "cnt",
+        "weathersit",
+        "temp",
+        "hum",
+        "windspeed"
+      ]
+    }
+  },
+  "production_model_adopted": false
+}

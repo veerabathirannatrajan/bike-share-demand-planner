@@ -344,6 +344,7 @@ def rolling_forecast(
     prediction_name: str = "prediction",
     feature_columns: list[str] | None = None,
     oracle_weather: bool = False,
+    external_input_table: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Forecast one day at a time and return 24 rows for every calendar day.
 
@@ -368,10 +369,40 @@ def rolling_forecast(
     model_features = feature_columns or FEATURES
     if oracle_weather and "weathersit" not in raw:
         raise ValueError("Oracle-weather comparison requires observed weather values.")
+    external_columns: list[str] = []
+    external_by_datetime: pd.DataFrame | None = None
+    if external_input_table is not None:
+        if "datetime" not in external_input_table:
+            raise ValueError("External input table must include datetime.")
+        external_columns = [
+            column for column in external_input_table.columns if column != "datetime"
+        ]
+        prohibited = {"cnt", "weathersit", "temp", "hum", "windspeed"}
+        if prohibited.intersection(external_columns):
+            raise ValueError("External forecast inputs cannot contain observed outcomes.")
+        if not set(external_columns).issubset(model_features):
+            raise ValueError(
+                "Every external input must be included in the model feature list."
+            )
+        external_by_datetime = external_input_table.copy()
+        external_by_datetime["datetime"] = pd.to_datetime(
+            external_by_datetime["datetime"]
+        )
+        if external_by_datetime["datetime"].duplicated().any():
+            raise ValueError("External input timestamps must be unique.")
+        external_by_datetime = external_by_datetime.set_index("datetime")
     days: list[pd.DataFrame] = []
 
     for target_date in pd.date_range(start_date, end_date, freq="D"):
         features = create_daily_features(history, target_date, calendar)
+        if external_by_datetime is not None:
+            external = external_by_datetime.reindex(features["datetime"])
+            if external.isna().any().any():
+                raise ValueError(
+                    f"External input table does not cover {target_date.date()}."
+                )
+            for column in external_columns:
+                features[column] = external[column].to_numpy()
         if oracle_weather:
             features["weathersit"] = weather_history.reindex(
                 features["datetime"]

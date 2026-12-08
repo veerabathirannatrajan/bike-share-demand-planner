@@ -1,0 +1,4 @@
+Scenario,MAE,RMSE,WAPE (%),Observed rows,28-day runtime (s),Oracle gain retained (%),Status
+Assumed weather 1x,39.839808939614656,62.53359091361301,24.798327733945705,670,8.258529399998224,49.956071647083824,Report-only: assumes a weather forecast is available; the source contains no real 2012 forecasts
+Assumed weather 2x,43.79659387009683,67.39924584054332,27.261232353482356,670,7.676277700000355,-0.8418684414325732,Report-only: assumes a weather forecast is available; the source contains no real 2012 forecasts
+Assumed weather 3x,44.33395518298042,68.7157749899571,27.59571342412776,670,7.84272399999827,-7.740612815294898,Report-only: assumes a weather forecast is available; the source contains no real 2012 forecasts
