@@ -1,0 +1,91 @@
+# Bike-share demand planner
+
+This project forecasts hourly Capital Bikeshare rentals one calendar day at a time. The Streamlit app has Forecast, Compare, and Audit views. CatBoost is the operational selection; the other rows are transparent benchmarks or diagnostic comparisons.
+
+## Forecast protocol and leakage safety
+
+The chronological splits are fixed:
+
+| Split | Dates |
+|---|---|
+| Training | 2011-01-01 through 2012-11-05 |
+| Validation | 2012-11-06 through 2012-12-03 |
+| Final test | 2012-12-04 through 2012-12-31 |
+
+Model comparisons and tuning use validation only. Test metrics are post-selection reporting. Each test date has 24 forecast rows; the final test includes 670 observed hourly targets out of 672 possible hours, and missing actuals remain unknown and are omitted from error metrics.
+
+Each day is forecast using information available before that day. Observed counts are revealed only after the daily forecast; a missing historical hour is represented by its prior forecast. Target components (`casual`, `registered`) are excluded. Production weather inputs are disabled because tomorrow's observed weather is unknown. The expanded validation experiment includes past-only weather modes. A separate oracle row intentionally uses the target day's observed weather for diagnosis only; it is marked unusable, leakage-unsafe, and cannot be selected.
+
+The submission verifier checks split boundaries and output contracts, and runs a future-poisoning test to confirm future counts and weather cannot change forecast inputs.
+
+## Models and measured results
+
+Each score uses the same 670 observed hourly targets. Runtime is measured fit-plus-28-day forecast time. Test scores are evaluation results only.
+
+| Model | Validation MAE | Validation RMSE | Validation WAPE | Test MAE | Test RMSE | Test WAPE | 28-day runtime |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CatBoost (selected) | 45.81 | 73.87 | 21.71% | 43.73 | 70.07 | 27.22% | 6.87 s |
+| Seasonal Profile | 62.22 | 105.01 | 29.48% | 67.82 | 117.64 | 42.21% | 0.79 s |
+| Same hour last week | 82.83 | 130.65 | 39.25% | 62.88 | 110.18 | 39.14% | 0.78 s |
+| Ridge | 54.08 | 89.67 | 25.62% | 53.97 | 92.24 | 33.59% | 0.80 s |
+| SARIMAX | 82.16 | 124.46 | 38.93% | 71.02 | 107.85 | 44.21% | 4.82 s |
+| Oracle weather (not usable) | 47.92 | 77.62 | 22.71% | 35.94 | 56.85 | 22.37% | 6.70 s |
+
+CatBoost remains selected: it has the lowest validation MAE among usable models, with a much faster runtime than SARIMAX and a simpler transparent alternative in Seasonal Profile. Production settings remain full training history, all lag features, no weather, depth 8, and 900 iterations. The comparison also reports weather use, leakage safety, selectability, the selected marker, and this accuracy/speed/simplicity rationale.
+
+### Validation-only tuning
+
+One-factor tables cover full/365/180/90-day training windows; all, compact, recent-demand, and weekly-profile lag sets; no weather, last-observed weather, trailing-week weather, and past climatology; depth 4/6/8; and 600/900/1200 iterations. Every table marks the unchanged production setting. Differences are assessed with paired bootstrap intervals over daily validation MAE.
+
+Past climatology had the lowest measured trial MAE (45.34 versus 45.81 for production), but the paired 95% interval for the difference was -1.44 to +0.46 rentals and included zero. It is within validation noise, so production stays on the existing no-weather configuration. No test score participates in tuning.
+
+### Reliability and planning bands
+
+Reliability uses forecast-time signals: known holiday proximity, rarity of the latest observed weather condition in prior-year history, abnormal recent demand, and the number of comparable prior training days. Validation daily MAE was 66.48 rentals on unusual days (n=10) versus 34.25 on ordinary days (n=18), or 94.1% higher on unusual days.
+
+Validation planning bands covered 83.6% of 670 observed hours overall: 80.0% on ordinary hours (n=430) and 90.0% on unusual hours (n=240). The unusual-day half-width is 173.36 rentals versus 53.42 on ordinary days. These are measured validation coverages, not a guarantee of future coverage. The app states that tomorrow's weather is unknown.
+
+## Explanations and operator workflow
+
+- The CatBoost typical-day reference is the model's average output on the previous eight available non-holiday days with the same weekday. Operator text cites only effects of at least 15 rentals and uses plain-language driver groups. Peak-hour group effects are checked for additivity. SHAP describes raw model output before nonnegative clipping; attributions are not causal.
+- The day summary compares its forecast total with that reference and lists the three largest positive and two largest negative drivers.
+- Seasonal Profile is explained from its actual mechanism: the average for the same hour over the previous four weeks. It does not account for holidays or weather.
+- SARIMAX is explained from its weekly/daily Fourier terms and known-ahead calendar regressors; it does not use weather or provide CatBoost-style feature attributions.
+- Audit follows the sidebar date, reports explanation mismatch, checks cited driver counterfactuals across test days, and offers a live future-poisoning check. Counterfactual sizes may differ from text because model factors interact.
+- Recommendations use forecast peaks, comparison with a typical day, and the reliability badge. Unusual days prompt a 7 AM re-check.
+- Forecast error cards compare the selected model with Seasonal Profile over the same selected window and show selected-day MAE/RMSE. The default window is Final test period.
+
+## Setup and commands
+
+Use Python with the project environment. From the project root in PowerShell:
+
+```powershell
+venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+venv\Scripts\python.exe -m pytest -q tests
+venv\Scripts\python.exe scripts\verify_submission.py
+```
+
+Rebuild forecasts and model artifacts when changing the pipeline:
+
+```powershell
+venv\Scripts\python.exe src\run_pipeline.py
+```
+
+Run the dashboard:
+
+```powershell
+venv\Scripts\streamlit.exe run app\streamlit_app.py
+```
+
+## Main artifacts
+
+- `outputs\model_comparison.csv` — validation/test scores, runtime, model flags, and selection rationale.
+- `outputs\tuning_results.csv` — validation-only one-factor tuning table and noise intervals.
+- `outputs\final_test_forecasts.csv` — 672 hourly forecasts with actual-availability flags.
+- `outputs\catboost_validation.csv` — rolling validation forecasts used for reliability calibration.
+- `outputs\pipeline_metadata.json` — fixed split dates, selected settings, metrics, and test coverage counts.
+- `models\catboost_model.cbm` — final selected model, fit only on labels available before the test period.
+
+## Data provenance
+
+The source is the public Bike Sharing Dataset released by Hadi Fanaee-T and Joao Gama. See `data\Readme.txt` for dataset details and citation.

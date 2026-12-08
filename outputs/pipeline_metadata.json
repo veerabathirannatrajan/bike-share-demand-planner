@@ -1,0 +1,83 @@
+{
+  "last_observed_timestamp": "2012-12-31T23:00:00",
+  "validation_start": "2012-11-06T00:00:00",
+  "validation_end": "2012-12-03T23:00:00",
+  "test_start": "2012-12-04T00:00:00",
+  "test_end": "2012-12-31 23:00:00",
+  "test_forecast_rows": 672,
+  "test_actual_rows": 670,
+  "selected_settings": {
+    "iterations": 900,
+    "depth": 8,
+    "learning_rate": 0.04,
+    "l2_leaf_reg": 10
+  },
+  "selected_model": "CatBoost",
+  "selected_training_window": "full",
+  "selected_lag_feature_set": "all",
+  "selected_weather_input_mode": "none",
+  "selected_feature_columns": [
+    "hour",
+    "weekday",
+    "month",
+    "day",
+    "year",
+    "day_of_year",
+    "weekend",
+    "is_rush_hour",
+    "hour_sin",
+    "hour_cos",
+    "weekday_sin",
+    "weekday_cos",
+    "lag_24",
+    "lag_168",
+    "mean_24h",
+    "mean_7d",
+    "median_7d",
+    "trend_24h_vs_7d",
+    "season",
+    "holiday",
+    "workingday",
+    "lag_48",
+    "lag_72",
+    "lag_336",
+    "lag_504",
+    "same_hour_mean_4w",
+    "same_hour_mean_8w",
+    "same_hour_median_8w",
+    "same_weekday_hour_mean_4w",
+    "same_weekday_hour_mean_8w",
+    "previous_day_total",
+    "previous_week_total",
+    "same_weekday_last_week_total",
+    "hour_share_previous_day",
+    "hour_share_four_week_profile",
+    "recent_level_change",
+    "week_level_change"
+  ],
+  "tuning_selection_metric": "Production settings are preserved; expanded one-factor validation trials are diagnostics only",
+  "tuning_noise_method": "Paired bootstrap of 28 validation daily-MAE differences; 95% interval includes zero means within noise",
+  "oracle_weather_status": "Not usable: uses future weather; excluded from selection and forecast selector",
+  "validation_model": "E:\\vs_code\\bike-share-demand-planner\\models\\catboost_validation.cbm",
+  "validation_metrics": {
+    "CatBoost": {
+      "MAE": 45.81176767775204,
+      "RMSE": 73.87021308268362,
+      "WAPE": 21.706978270375647,
+      "rows": 670
+    },
+    "Seasonal Profile": {
+      "MAE": 62.21884328358209,
+      "RMSE": 105.0052817723627,
+      "WAPE": 29.48113874725073,
+      "rows": 670
+    }
+  },
+  "model_selector": [
+    "CatBoost",
+    "Seasonal Profile",
+    "SARIMAX"
+  ],
+  "final_sarimax_runtime_seconds": 4.82,
+  "explanation_method": "CatBoost SHAP attribution of the unclipped model output; operational forecasts are clipped at zero"
+}

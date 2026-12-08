@@ -1,0 +1,38 @@
+feature,feature_name,mean_absolute_shap
+same_hour_median_8w,Eight-week same-hour median,31.294415398185
+day_of_year,Seasonal position in year,23.082997799159987
+same_weekday_hour_mean_8w,Eight-week same-weekday-hour average,21.313953670297273
+same_hour_mean_8w,Eight-week same-hour average,19.794325529147798
+same_weekday_hour_mean_4w,Four-week same-weekday-hour average,19.712105139884095
+same_hour_mean_4w,Four-week same-hour average,18.84094380618105
+lag_24,Demand at the same hour yesterday,12.905740776867303
+lag_168,Demand at the same hour last week,9.400825148005387
+month,Month of year,7.037673219589871
+lag_336,Demand at the same hour two weeks ago,5.989165575400623
+lag_504,Demand at the same hour three weeks ago,5.804596644290321
+hour_share_previous_day,Share of previous-day demand at this hour,4.548723266974678
+is_rush_hour,Commute-hour pattern,4.280309615229468
+trend_24h_vs_7d,Recent demand versus seven-day level,3.677076009948678
+previous_day_total,Previous-day demand level,3.40641274396904
+hour_cos,Cyclical time-of-day pattern,3.34823517980335
+day,Day of month,3.2921315005022493
+mean_24h,Recent 24-hour average demand,2.801416324337855
+week_level_change,Week-over-week hourly change,2.7815944749839367
+median_7d,Recent seven-day median demand,2.512967367926943
+hour,Time of day,2.3046868606904116
+workingday,Working-day pattern,2.2874984726520164
+recent_level_change,Recent hourly demand change,2.2858056677018657
+holiday,Holiday pattern,2.142837901481247
+mean_7d,Recent seven-day average demand,2.130407302813129
+lag_72,Demand at the same hour three days ago,1.7560964785595004
+same_weekday_last_week_total,Recent week demand level,1.5140676044855463
+previous_week_total,Recent seven-day demand level,1.507430982936317
+hour_sin,Cyclical time-of-day pattern,1.2578850655209535
+year,Year trend,1.2003832915952342
+lag_48,Demand at the same hour two days ago,1.1279968727686627
+weekday_sin,Cyclical day-of-week pattern,1.1162723029853496
+weekday,Day of week,1.0836493126568816
+season,Seasonal pattern,0.8438774473043886
+weekday_cos,Cyclical day-of-week pattern,0.6469657349769574
+weekend,Weekend pattern,0.17621699053699505
+hour_share_four_week_profile,Share of recent same-hour profile,0.03902039730290446

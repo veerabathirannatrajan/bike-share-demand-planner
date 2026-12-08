@@ -1,0 +1,38 @@
+feature,feature_name,mean_absolute_shap
+same_weekday_hour_mean_8w,Eight-week same-weekday-hour average,22.275372599986643
+day_of_year,Seasonal position in year,21.074483662788115
+same_hour_median_8w,Eight-week same-hour median,20.99381683260958
+same_hour_mean_4w,Four-week same-hour average,19.91713462177106
+same_hour_mean_8w,Eight-week same-hour average,17.333509431255926
+same_weekday_hour_mean_4w,Four-week same-weekday-hour average,15.793943423199691
+lag_24,Demand at the same hour yesterday,12.53010086981582
+month,Month of year,8.485137015891953
+lag_168,Demand at the same hour last week,5.736728122822628
+lag_336,Demand at the same hour two weeks ago,5.692064454211405
+trend_24h_vs_7d,Recent demand versus seven-day level,5.593034407096364
+previous_day_total,Previous-day demand level,4.980531225495924
+hour_cos,Cyclical time-of-day pattern,4.646755893574213
+mean_24h,Recent 24-hour average demand,3.829824284234121
+is_rush_hour,Commute-hour pattern,3.799738153508695
+lag_504,Demand at the same hour three weeks ago,3.694892098054803
+day,Day of month,3.2878465961081362
+hour,Time of day,3.232283768975474
+week_level_change,Week-over-week hourly change,2.9300043820102553
+median_7d,Recent seven-day median demand,2.623858692701622
+workingday,Working-day pattern,2.492124636695302
+previous_week_total,Recent seven-day demand level,2.1824693401176516
+hour_share_previous_day,Share of previous-day demand at this hour,2.1323978763763445
+recent_level_change,Recent hourly demand change,2.0411603910714367
+hour_sin,Cyclical time-of-day pattern,1.8950013680266098
+weekday_cos,Cyclical day-of-week pattern,1.579185261223505
+lag_72,Demand at the same hour three days ago,1.532881730635128
+same_weekday_last_week_total,Recent week demand level,1.5230927298996253
+season,Seasonal pattern,1.3451174498648324
+mean_7d,Recent seven-day average demand,1.2591996497225046
+weekday_sin,Cyclical day-of-week pattern,1.2018991752065653
+holiday,Holiday pattern,1.1740605157296056
+weekday,Day of week,1.1720307802510452
+lag_48,Demand at the same hour two days ago,0.9545121981988045
+year,Year trend,0.4768353676349698
+weekend,Weekend pattern,0.18121884414347766
+hour_share_four_week_profile,Share of recent same-hour profile,0.015161551423409683
