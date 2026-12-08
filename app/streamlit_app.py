@@ -1587,6 +1587,18 @@ elif nav == "Compare":
             f"complexity; {selected_row['28-day runtime (s)']:.2f}s is well inside "
             "the 10-minute limit."
         )
+    practice_weather = raw_history.loc[
+        (raw_history["datetime"] >= pd.Timestamp(meta["validation_start"]))
+        & (raw_history["datetime"] <= pd.Timestamp(meta["validation_end"]))
+    ]
+    test_weather = raw_history.loc[
+        (raw_history["datetime"] >= pd.Timestamp(meta["test_start"]))
+        & (raw_history["datetime"] <= pd.Timestamp(meta["test_end"]))
+    ]
+    practice_weather_hours = int((practice_weather["weathersit"] == 3).sum())
+    test_weather_hours = int((test_weather["weathersit"] == 3).sum())
+    practice_observed_hours = int(practice_weather["weathersit"].notna().sum())
+    test_observed_hours = int(test_weather["weathersit"].notna().sum())
     oracle = comparison.loc[comparison["Model"] == "Oracle weather"].iloc[0]
     st.warning(
         "Not usable: uses future weather. Its practice and final-check scores use "
@@ -1599,8 +1611,10 @@ elif nav == "Compare":
         "score cannot be used to select or operate a forecast."
     )
     st.caption(
-        "Practice had 23 light rain/snow hours versus 69 in the final-check period "
-        "(670 observed hours each); in the more extreme final-check month, Oracle "
+        f"Practice had {practice_weather_hours} light rain/snow hours versus "
+        f"{test_weather_hours} in the final-check period "
+        f"({practice_observed_hours} and {test_observed_hours} observed hours); "
+        "in the more extreme final-check month, Oracle "
         f"average miss changed from {oracle['Validation MAE']:.2f} versus CatBoost "
         f"{selected_row['Validation MAE']:.2f} on practice to {oracle['Test MAE']:.2f} "
         f"versus {selected_row['Test MAE']:.2f} on the final check."
