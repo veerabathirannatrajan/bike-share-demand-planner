@@ -88,8 +88,8 @@ def main() -> None:
     print(f"PASS: selected inputs are leakage-safe; live future-poisoning check covered {poison['features_checked']} inputs")
 
     validation_forecast = pd.read_csv(outputs / "catboost_validation.csv")
-    reliability_evidence = validation_error_evidence(validation_forecast, raw)
-    band_coverage = validation_band_report(validation_forecast, raw)
+    reliability_evidence = validation_error_evidence(validation_forecast, raw, train)
+    band_coverage = validation_band_report(validation_forecast, raw, train)
     require(
         int(band_coverage["observed_rows"]) == EXPECTED["test_observed_rows"],
         "Validation band coverage did not use all 670 observed hours.",

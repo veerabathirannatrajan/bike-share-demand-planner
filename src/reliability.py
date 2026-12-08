@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 
 import numpy as np
@@ -10,11 +11,84 @@ import pandas as pd
 
 MIN_COMPARABLE_TRAINING_DAYS = 8
 RARE_WEATHER_FREQUENCY = 0.05
+ABNORMAL_DEMAND_RATIO = 0.60
+
+
+def _complete_daily_demand(frame: pd.DataFrame) -> pd.DataFrame:
+    required = {"datetime", "cnt", "holiday"}
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError(f"Demand history is missing columns: {sorted(missing)}")
+    daily = frame.loc[:, ["datetime", "cnt", "holiday"]].copy()
+    daily["datetime"] = pd.to_datetime(daily["datetime"])
+    daily["date"] = daily["datetime"].dt.normalize()
+    daily["weekday"] = daily["datetime"].dt.day_of_week
+    return (
+        daily.groupby("date")
+        .agg(
+            total=("cnt", "sum"),
+            hours=("cnt", "count"),
+            weekday=("weekday", "first"),
+            holiday=("holiday", "first"),
+        )
+        .loc[lambda values: (values["hours"] == 24) & (values["holiday"] == 0)]
+        .copy()
+    )
+
+
+def abnormal_demand_ratios(
+    raw: pd.DataFrame,
+    training_data: pd.DataFrame,
+    before_date: str | date | pd.Timestamp,
+) -> dict[pd.Timestamp, float]:
+    """Measure observed prior-day totals against training weekday medians."""
+
+    cutoff = pd.Timestamp(before_date).normalize()
+    known_training = training_data.loc[
+        pd.to_datetime(training_data["datetime"]) < cutoff
+    ]
+    training_daily = _complete_daily_demand(known_training)
+    weekday_medians = training_daily.groupby("weekday")["total"].median()
+    past = raw.loc[pd.to_datetime(raw["datetime"]) < cutoff]
+    observed = past.loc[:, ["datetime", "cnt", "holiday"]].copy()
+    observed["datetime"] = pd.to_datetime(observed["datetime"])
+    observed["date"] = observed["datetime"].dt.normalize()
+    observed["weekday"] = observed["datetime"].dt.day_of_week
+    prior_daily = (
+        observed.groupby("date")
+        .agg(
+            total=("cnt", "sum"),
+            weekday=("weekday", "first"),
+            holiday=("holiday", "first"),
+        )
+        .loc[lambda values: values["holiday"] == 0]
+    )
+    ratios = prior_daily["total"] / prior_daily["weekday"].map(weekday_medians)
+    return {
+        pd.Timestamp(day): float(ratio)
+        for day, ratio in ratios.items()
+        if pd.notna(ratio) and np.isfinite(ratio)
+    }
+
+
+def abnormal_demand_dates(
+    raw: pd.DataFrame,
+    training_data: pd.DataFrame,
+    before_date: str | date | pd.Timestamp,
+) -> set[pd.Timestamp]:
+    """Return prior days more than 40% below their training weekday median."""
+
+    return {
+        day
+        for day, ratio in abnormal_demand_ratios(raw, training_data, before_date).items()
+        if ratio < ABNORMAL_DEMAND_RATIO
+    }
 
 
 def forecast_time_signals(
     raw: pd.DataFrame,
     target_date: str | date | pd.Timestamp,
+    training_data: pd.DataFrame | None = None,
 ) -> dict[str, float | int | bool | None]:
     """Derive reliability signals without reading target-day demand or weather."""
 
@@ -24,9 +98,15 @@ def forecast_time_signals(
         raise ValueError(f"Reliability input is missing columns: {sorted(missing)}")
 
     target = pd.Timestamp(target_date).normalize()
+    training = (
+        raw.loc[pd.to_datetime(raw["datetime"]) < target].copy()
+        if training_data is None
+        else training_data
+    )
     frame = raw.loc[:, ["datetime", "cnt", "holiday", "weathersit"]].copy()
     frame["datetime"] = pd.to_datetime(frame["datetime"])
     frame["date"] = frame["datetime"].dt.normalize()
+    frame["weekday"] = frame["datetime"].dt.day_of_week
     calendar = frame.groupby("date")["holiday"].first()
     holiday_dates = set(calendar.index[calendar == 1])
 
@@ -41,12 +121,19 @@ def forecast_time_signals(
         .agg(
             total=("cnt", "sum"),
             hours=("cnt", "count"),
-            weekday=("datetime", lambda values: values.iloc[0].day_of_week),
-            weather=("weathersit", lambda values: values.mode().iloc[0] if not values.mode().empty else np.nan),
+            weekday=("weekday", "first"),
         )
         .loc[lambda values: (values["hours"] == 24)]
         .copy()
     )
+    weather_modes = (
+        past.dropna(subset=["weathersit"])
+        .groupby(["date", "weathersit"])
+        .size()
+        .unstack(fill_value=0)
+        .idxmax(axis=1)
+    )
+    daily["weather"] = weather_modes.reindex(daily.index)
     daily["holiday"] = daily.index.map(calendar).fillna(0).astype(int)
     daily["adjacent_holiday"] = [
         (day - pd.Timedelta(days=1) in holiday_dates)
@@ -55,12 +142,33 @@ def forecast_time_signals(
     ]
     target_weekday = target.day_of_week
     target_pattern = (int(target_holiday), int(adjacent_holiday))
-    comparable = daily.loc[
-        (daily["weekday"] == target_weekday)
-        & (daily["holiday"] == target_pattern[0])
-        & (daily["adjacent_holiday"].astype(int) == target_pattern[1])
+    known_training = training.loc[
+        pd.to_datetime(training["datetime"]) < target
+    ].copy()
+    training_daily = _complete_daily_demand(known_training)
+    demand_ratios = abnormal_demand_ratios(raw, training, target)
+    training_daily["adjacent_holiday"] = [
+        (day - pd.Timedelta(days=1) in holiday_dates)
+        or (day + pd.Timedelta(days=1) in holiday_dates)
+        for day in training_daily.index
+    ]
+    training_daily["abnormal"] = [
+        demand_ratios.get(pd.Timestamp(day), 1.0) < ABNORMAL_DEMAND_RATIO
+        for day in training_daily.index
+    ]
+    comparable = training_daily.loc[
+        (training_daily["weekday"] == target_weekday)
+        & (training_daily["holiday"] == target_pattern[0])
+        & (training_daily["adjacent_holiday"].astype(int) == target_pattern[1])
+        & ~training_daily["abnormal"]
     ]
     training_sample_days = int(len(comparable))
+
+    prior_week_date = target - pd.Timedelta(days=7)
+    prior_week_ratio = demand_ratios.get(prior_week_date)
+    prior_week_abnormal = bool(
+        prior_week_ratio is not None and prior_week_ratio < ABNORMAL_DEMAND_RATIO
+    )
 
     last_weather: int | None = None
     weather_frequency: float | None = None
@@ -103,6 +211,8 @@ def forecast_time_signals(
         "recent_weather_code": last_weather,
         "recent_weather_frequency": weather_frequency,
         "abnormal_recent_demand": abnormal_recent_demand,
+        "abnormal_prior_week_demand": prior_week_abnormal,
+        "prior_week_demand_ratio": prior_week_ratio,
         "prior_day_total": prior_day_total,
         "training_sample_days": training_sample_days,
     }
@@ -114,8 +224,9 @@ def reliability_badge(
     calendar_signal = bool(signals["is_holiday"] or signals["adjacent_holiday"])
     rare_weather = bool(signals["rare_recent_weather"])
     abnormal_demand = bool(signals["abnormal_recent_demand"])
+    abnormal_prior_week = bool(signals.get("abnormal_prior_week_demand", False))
     sample_count = int(signals["training_sample_days"] or 0)
-    flags = [calendar_signal, rare_weather, abnormal_demand]
+    flags = [calendar_signal, rare_weather, abnormal_demand, abnormal_prior_week]
     if sample_count < MIN_COMPARABLE_TRAINING_DAYS:
         flags.append(True)
     count = sum(flags)
@@ -141,6 +252,13 @@ def reliability_badge(
         )
     if abnormal_demand:
         reasons.append("The latest complete day's demand was unusual versus recent history.")
+    if abnormal_prior_week:
+        ratio = float(signals["prior_week_demand_ratio"] or 0)
+        percent_below = round((1 - ratio) * 100)
+        reasons.append(
+            f"The same weekday last week had about {percent_below}% less demand "
+            "than usual for that weekday."
+        )
     if sample_count < MIN_COMPARABLE_TRAINING_DAYS:
         reasons.append(
             f"Only {sample_count} prior training days match this weekday and calendar pattern."
@@ -153,6 +271,9 @@ def reliability_badge(
 def validation_error_evidence(
     validation_forecast: pd.DataFrame,
     raw: pd.DataFrame,
+    training_data: pd.DataFrame | None = None,
+    *,
+    signals_by_date: Mapping[pd.Timestamp, dict[str, float | int | bool | None]] | None = None,
 ) -> dict[str, float | int | None]:
     """Compare daily validation MAE for flagged and high-reliability days."""
 
@@ -164,7 +285,11 @@ def validation_error_evidence(
         observed = group.dropna(subset=["cnt", "prediction"])
         if observed.empty:
             continue
-        signals = forecast_time_signals(raw, day)
+        signals = (
+            signals_by_date[pd.Timestamp(day)]
+            if signals_by_date is not None
+            else forecast_time_signals(raw, day, training_data)
+        )
         level, _ = reliability_badge(signals)
         rows.append(
             {
@@ -195,6 +320,9 @@ def validation_error_evidence(
 def validation_band_report(
     validation_forecast: pd.DataFrame,
     raw: pd.DataFrame,
+    training_data: pd.DataFrame | None = None,
+    *,
+    signals_by_date: Mapping[pd.Timestamp, dict[str, float | int | bool | None]] | None = None,
 ) -> dict[str, float | int]:
     """Calibrate wider empirical bands for unusual days and measure coverage."""
 
@@ -208,7 +336,11 @@ def validation_band_report(
 
     levels: dict[pd.Timestamp, str] = {}
     for day in valid["date"].drop_duplicates():
-        levels[day] = reliability_badge(forecast_time_signals(raw, day))[0]
+        levels[day] = reliability_badge(
+            signals_by_date[pd.Timestamp(day)]
+            if signals_by_date is not None
+            else forecast_time_signals(raw, day, training_data)
+        )[0]
     valid["level"] = valid["date"].map(levels)
     ordinary_errors = valid.loc[valid["level"] == "High", "absolute_error"]
     unusual_errors = valid.loc[valid["level"] != "High", "absolute_error"]

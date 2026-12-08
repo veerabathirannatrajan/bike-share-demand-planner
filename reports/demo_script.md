@@ -4,15 +4,17 @@ Target length: 3 to 5 minutes. Record the running Streamlit app at a readable re
 
 ## 1. Forecast and operator text
 
-Start on Forecast with the default Final test period and CatBoost. Show the selected-day total, typical comparable day, forecast peaks, reliability badge, and the 24-hour forecast. Read the day summary: it compares against the model's average output for the previous eight available non-holiday days with the same weekday and names the three strongest positive and two strongest negative plain-language reasons. Point out that reasons below 15 rentals are omitted and the short note says SHAP is not causal.
+Start on Forecast with the default Final test period and CatBoost. Choose Clean or Glass from the sidebar. Show the selected-day total, typical comparable day, forecast peaks, reliability badge, and the 24-hour forecast. Read the day summary: it compares against the model's average output for the previous eight available non-holiday days with the same weekday and names the three strongest positive and two strongest negative plain-language reasons. Point out that reasons below 15 rentals are omitted and that the short note says these are model signals, not proven causes.
 
 For the three peak hours, show the model-based grouped explanations. The Audit view reports an explanation mismatch below 0.000001 rentals when reasons add exactly to the forecast difference. Explain that this check uses peak hours and that raw SHAP output is distinct from nonnegative-clipped operational counts at very low demand.
 
 ## 2. Reliability and recommendation
 
-Choose a holiday or another unusual date. Read the reliability level and evidence. On validation, unusual days had daily MAE 66.48 rentals (n=10) versus 34.25 (n=18), 94.1% higher. Validation bands covered 83.6% of observed hours overall, 80.0% of ordinary hours (n=430), and 90.0% of unusual hours (n=240); the unusual-day half-width was 173.36 rentals versus 53.42.
+Choose a holiday or another unusual date. Read the reliability level and evidence. On validation, unusual days had daily MAE 57.97 rentals (n=13) versus 35.18 (n=15), 64.8% higher. Validation bands covered 84.48% of observed hours overall, 79.89% on ordinary hours, and 89.74% on unusual hours; the unusual-day half-width was 156.26 rentals versus 56.36.
 
 Show how the recommendation is derived from the forecast peaks, reliability, and comparison with the typical day. Mention the 7 AM re-check on unusual days and that tomorrow's weather is unknown.
+
+For the anomaly example, November 6 is Medium reliability because October 30 had 1,096 rentals against a 4,687-rental Tuesday training baseline (23.4%). October 29 and 30 are omitted from its typical-Tuesday reference; the eight eligible reference dates end on October 23.
 
 ## 3. Model switch and comparison
 

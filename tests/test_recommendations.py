@@ -7,7 +7,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from recommendations import forecast_recommendation  # noqa: E402
+from recommendations import forecast_recommendation, rebalancing_windows  # noqa: E402
 
 
 def _forecast() -> pd.DataFrame:
@@ -24,16 +24,29 @@ def _forecast() -> pd.DataFrame:
     return frame
 
 
-def test_recommendation_schedules_each_peak_and_extra_buffer() -> None:
+def test_recommendation_schedules_peak_windows_and_extra_buffer() -> None:
     message = forecast_recommendation(_forecast(), reference_total=2900.0, reliability="High")
 
-    assert "11 PM the previous day before the 12 AM peak" in message
-    assert "7 AM before the 8 AM peak" in message
-    assert "4 PM before the 5 PM peak" in message
+    assert "11 PM the previous day for the 12 AM peak window" in message
+    assert "about 400 rentals expected across those peaks" in message
+    assert "at 7 AM for the 8 AM peak window" in message
+    assert "at 4 PM for the 5 PM peak window" in message
     assert "Add an extra fleet buffer" in message
     assert "Re-check the plan at 7 AM" in message
 
 
+def test_adjacent_peak_hours_merge_into_one_window() -> None:
+    day = _forecast()
+    day.loc[16, "prediction"] = 490.0
+    day.loc[17, "prediction"] = 500.0
+    day.loc[8, "prediction"] = 450.0
+
+    windows = rebalancing_windows(day)
+
+    merged = next(window for window in windows if window.peak_hours == (16, 17))
+    assert merged.start_hour == 15
+    assert merged.end_hour == 18
+    assert merged.expected_rentals == 990.0
 def test_low_reliability_adds_buffer_even_when_demand_is_not_high() -> None:
     message = forecast_recommendation(_forecast(), reference_total=5000.0, reliability="Low")
 

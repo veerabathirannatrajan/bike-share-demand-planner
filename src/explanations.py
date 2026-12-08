@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 
 import numpy as np
 import pandas as pd
@@ -102,8 +103,9 @@ def select_reference_dates(
     target_date: str | date | pd.Timestamp,
     *,
     count: int = 8,
+    excluded_dates: Collection[str | date | pd.Timestamp] = (),
 ) -> list[pd.Timestamp]:
-    """Select the latest complete, non-holiday days of the target weekday."""
+    """Select complete, non-holiday, non-abnormal days of the target weekday."""
 
     required = {"datetime", "holiday", "prediction"}
     missing = required - set(history.columns)
@@ -113,6 +115,7 @@ def select_reference_dates(
         raise ValueError("Reference day count must be positive.")
 
     target = pd.Timestamp(target_date).normalize()
+    excluded = {pd.Timestamp(value).normalize() for value in excluded_dates}
     frame = history.loc[:, ["datetime", "holiday", "prediction"]].copy()
     frame["datetime"] = pd.to_datetime(frame["datetime"])
     frame["date"] = frame["datetime"].dt.normalize()
@@ -120,6 +123,7 @@ def select_reference_dates(
         (frame["date"] < target)
         & (frame["datetime"].dt.day_of_week == target.day_of_week)
         & (frame["holiday"] == 0)
+        & ~frame["date"].isin(excluded)
         & np.isfinite(frame["prediction"])
     ]
     complete_dates = (
@@ -217,7 +221,7 @@ def _reason_phrase(
     target_date: str | date | pd.Timestamp,
     reference_dates: Sequence[pd.Timestamp] | None,
 ) -> str:
-    direction = "higher" if effect > 0 else "quieter"
+    direction = "usually busier" if effect > 0 else "usually quieter"
     if group == "Time of year" and reference_dates is not None and len(reference_dates) > 0:
         target_month = pd.Timestamp(target_date).strftime("%B")
         reference_months = sorted(
@@ -230,18 +234,22 @@ def _reason_phrase(
             else " and ".join(reference_months)
         )
         return (
-            f"the seasonal demand pattern for {target_month} is {direction} "
-            f"than the {reference_period} comparison days"
+            f"{target_month} is {direction} than {reference_period}"
         )
 
     descriptions = {
-        "Time of day": "the usual demand pattern for this hour",
-        "Day type": "the weekday and holiday pattern for this date",
-        "Same time last week": "rental activity around this time last week",
-        "Recent demand": "rental activity in the recent days",
-        "Recent weather": "weather observed before the forecast date",
+        "Time of day": "this hour is usually busier" if effect > 0 else "this hour is usually quieter",
+        "Day type": "this weekday and calendar pattern usually brings more rentals" if effect > 0 else "this weekday and calendar pattern usually brings fewer rentals",
+        "Same time last week": "demand around this time last week was higher" if effect > 0 else "demand around this time last week was lower",
+        "Recent demand": "recent rental activity was stronger" if effect > 0 else "recent rental activity was weaker",
+        "Recent weather": "recently observed weather patterns are linked with more rentals" if effect > 0 else "recently observed weather patterns are linked with fewer rentals",
     }
-    return f"{descriptions.get(group, 'the comparable-day pattern')} is {direction}"
+    return descriptions.get(
+        group,
+        "the comparable-day pattern usually brings more rentals"
+        if effect > 0
+        else "the comparable-day pattern usually brings fewer rentals",
+    )
 
 
 def _reason_sentences(
@@ -249,12 +257,21 @@ def _reason_sentences(
     target_date: str | date | pd.Timestamp,
     reference_dates: Sequence[pd.Timestamp] | None,
 ) -> list[str]:
-    shown_effects = display_effects(cited_driver_effects(effects))
+    shown_effects = cited_driver_effects(effects)
     return [
-        f"about {abs(value):,.1f} {'more' if value > 0 else 'fewer'} rentals because "
+        f"about {abs(round_rentals_to_ten(value)):,} "
+        f"{'more' if value > 0 else 'fewer'} rentals because "
         f"{_reason_phrase(group, value, target_date, reference_dates)}"
         for group, value in shown_effects.items()
     ]
+
+
+def round_rentals_to_ten(value: float) -> int:
+    tens = (Decimal(str(value)) / Decimal(10)).quantize(
+        Decimal("1"),
+        rounding=ROUND_HALF_UP,
+    )
+    return int(tens * 10)
 
 
 def day_level_paragraph(
@@ -268,7 +285,7 @@ def day_level_paragraph(
     target = pd.Timestamp(target_date)
     weekday = target.strftime("%A")
     difference = forecast_total - reference_total
-    direction = "above" if difference >= 0 else "below"
+    direction = "more" if difference >= 0 else "fewer"
     start_date = pd.Timestamp(min(reference_dates))
     end_date = pd.Timestamp(max(reference_dates))
     date_range = (
@@ -276,16 +293,30 @@ def day_level_paragraph(
         f"{end_date.strftime('%b')} {end_date.day}"
     )
     paragraph = (
-        f"{model_name} forecasts {forecast_total:,.0f} rentals for "
-        f"{target.strftime('%A, %B')} {target.day}, "
-        f"{abs(difference):,.0f} {direction} its typical {weekday}: {reference_total:,.0f} "
-        f"rentals, the model's average output over the eight previous non-holiday "
+        f"About {round_rentals_to_ten(forecast_total):,} rentals are expected on "
+        f"{target.strftime('%A, %B')} {target.day}, compared with about "
+        f"{round_rentals_to_ten(reference_total):,} on a typical {weekday}. That reference "
+        f"is the model's average output across the eight previous eligible "
         f"{weekday}s ({date_range})."
     )
     if model_name == "CatBoost" and effects:
         reasons = _reason_sentences(effects, target, reference_dates)
         if reasons:
-            paragraph += " Main drivers: " + "; ".join(reasons) + "."
+            paragraph += " Main changes: " + "; ".join(reasons) + "."
+    elif model_name == "Seasonal Profile":
+        paragraph += (
+            " It averages the previous four same-hour observations and does not "
+            "adjust for holidays or weather."
+        )
+    elif model_name == "SARIMAX":
+        paragraph += (
+            " It follows daily and weekly patterns plus known calendar effects; "
+            "it does not use recent rentals or weather."
+        )
+    paragraph += (
+        f" Overall, about {abs(round_rentals_to_ten(difference)):,} {direction} rentals "
+        "than typical."
+    )
     return paragraph
 
 
@@ -297,23 +328,42 @@ def grouped_peak_paragraph(
     *,
     target_date: str | date | pd.Timestamp | None = None,
     reference_dates: Sequence[pd.Timestamp] | None = None,
+    within_day_effects: Mapping[str, float] | None = None,
+    day_average_prediction: float | None = None,
 ) -> str:
-    delta = round(selected_prediction - reference_prediction, 1)
+    delta = selected_prediction - reference_prediction
     reasons = _reason_sentences(
         effects,
         target_date or pd.Timestamp.today().normalize(),
         reference_dates,
     )
-    direction = "above" if delta >= 0 else "below"
-    reason_text = (
-        "; ".join(reasons)
-        if reasons
-        else "no single driver differed by 15 rentals or more"
+    day_reasons = _reason_sentences(
+        within_day_effects or {},
+        target_date or pd.Timestamp.today().normalize(),
+        reference_dates,
+    )
+    day_reason_text = "; ".join(day_reasons) or "no single reason was large enough to call out"
+    reason_text = "; ".join(reasons) or "no single reason was large enough to call out"
+    typical_difference = round_rentals_to_ten(delta)
+    typical_direction = "more" if typical_difference >= 0 else "fewer"
+    day_difference = selected_prediction - (
+        day_average_prediction if day_average_prediction is not None else 0
+    )
+    day_average = (
+        round_rentals_to_ten(day_average_prediction)
+        if day_average_prediction is not None
+        else 0
     )
     return (
-        f"At {hour_label}, the model predicts {selected_prediction:,.0f} rentals, "
-        f"{abs(delta):,.1f} {direction} the comparable-hour reference of "
-        f"{reference_prediction:,.1f}. Main drivers: {reason_text}."
+        f"Why {hour_label} is a peak: compared with the day's average hourly output "
+        f"of about {day_average:,}, it is about "
+        f"{abs(round_rentals_to_ten(day_difference)):,} "
+        f"{'higher' if day_difference >= 0 else 'lower'}. Main reasons: "
+        f"{day_reason_text}. Against a typical same-weekday {hour_label}, "
+        f"about {round_rentals_to_ten(selected_prediction):,} rentals are expected, "
+        f"{abs(typical_difference):,} {typical_direction} than the reference of "
+        f"about {round_rentals_to_ten(reference_prediction):,}. Main changes from that "
+        f"reference: {reason_text}."
     )
 
 
@@ -327,21 +377,20 @@ def direct_model_peak_paragraph(
     direction = "above" if difference >= 0 else "below"
     if model_name == "Seasonal Profile":
         mechanism = (
-            "It averages the previous four same-hour observations and has no explicit "
-            "holiday or weather adjustment."
+            "It averages the previous four same-hour observations and does not "
+            "adjust for holidays or weather."
         )
     elif model_name == "SARIMAX":
         mechanism = (
-            "It fits daily and weekly Fourier cycles plus known holiday, working-day, "
-            "and season indicators. It does not use recent rental counts, weather, or "
-            "autoregressive residual terms."
+            "It follows daily and weekly patterns plus known calendar effects. It "
+            "does not use recent rentals or weather."
         )
     else:
         raise ValueError(f"No direct mechanism description is defined for {model_name!r}.")
     return (
-        f"At {hour_label}, {model_name} predicts {prediction:,.0f} rentals, "
-        f"{abs(difference):,.1f} {direction} its comparable-hour reference of "
-        f"{reference:,.1f}. {mechanism}"
+        f"At {hour_label}, {model_name} expects about {round_rentals_to_ten(prediction):,} "
+        f"rentals, about {round_rentals_to_ten(abs(difference))} {direction} the typical "
+        f"same-weekday hour of about {round_rentals_to_ten(reference):,}. {mechanism}"
     )
 
 

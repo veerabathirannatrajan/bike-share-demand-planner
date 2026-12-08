@@ -87,9 +87,19 @@ def test_grouped_shap_effects_are_additive_to_reference_difference() -> None:
         },
         target_date="2012-12-04",
         reference_dates=pd.date_range("2012-10-09", periods=8, freq="7D"),
+        within_day_effects={
+            "Time of day": 30.0,
+            "Day type": 25.0,
+            "Same time last week": 20.0,
+            "Time of year": -40.0,
+            "Recent weather": -18.0,
+        },
+        day_average_prediction=70.0,
     )
     assert "5 PM" in paragraph
-    assert paragraph.count("about ") == 5
+    assert "Why 5 PM is a peak" in paragraph
+    assert "average hourly output of about 70" in paragraph
+    assert paragraph.count("about 30 more rentals because") == 4
     assert "model assigns that difference" not in paragraph
     assert "about 14.9" not in paragraph
 
@@ -147,8 +157,9 @@ def test_day_paragraph_lists_three_positive_and_two_negative_cited_drivers() -> 
 
     assert paragraph.count("more rentals because") == 3
     assert paragraph.count("fewer rentals because") == 2
-    assert "seasonal demand pattern for November is quieter" in paragraph
+    assert "November is usually quieter than September and October" in paragraph
     assert "about 10.0" not in paragraph
+    assert "Overall, about 100 more rentals than typical." in paragraph
 
 
 def test_explanation_text_uses_plain_labels_not_feature_tokens() -> None:
@@ -180,3 +191,44 @@ def test_explanation_text_uses_plain_labels_not_feature_tokens() -> None:
 def test_hour_labels_use_operator_clock_style() -> None:
     assert hour_label(17) == "5 PM"
     assert hour_label(0) == "12 AM"
+
+
+def test_operator_rental_numbers_are_rounded_to_tens() -> None:
+    reference_dates = pd.date_range("2012-09-05", periods=8, freq="7D")
+    day_text = day_level_paragraph(
+        "CatBoost",
+        "2012-11-07",
+        2517.0,
+        2396.0,
+        reference_dates,
+        {"Recent demand": 47.0, "Time of year": -26.0},
+    )
+    peak_text = direct_model_peak_paragraph(
+        "Seasonal Profile",
+        "5 PM",
+        663.0,
+        618.0,
+    )
+
+    assert "2,520 rentals" in day_text
+    assert "2,400" in day_text
+    assert "about 50 more rentals" in day_text
+    assert "about 30 fewer rentals" in day_text
+    assert "about 660 rentals" in peak_text
+    assert "about 50 above" in peak_text
+
+
+def test_reference_selection_excludes_explicit_abnormal_dates() -> None:
+    target = pd.Timestamp("2012-12-04")
+    dates = pd.date_range(end=target - pd.Timedelta(days=7), periods=10, freq="7D")
+    history = pd.DataFrame(
+        [row for day in dates for row in _day_rows(day)]
+    )
+    selected = select_reference_dates(
+        history,
+        target,
+        excluded_dates={dates[-1]},
+    )
+
+    assert dates[-1] not in selected
+    assert len(selected) == 8

@@ -10,6 +10,12 @@ The chronological boundaries are fixed: training 2011-01-01 through 2012-11-05, 
 
 The final test period is a calendar window, not just the rows present in the source data. The pipeline emits 28 x 24 = 672 forecast rows. `actual_available` identifies source rows that exist. Missing actual timestamps remain unknown and do not contribute to accuracy metrics; the artifacts contain 670 observed test hours.
 
+## Reliability and unusual-date check
+
+Validation daily MAE is 57.97 rentals on 13 unusual days and 35.18 on 15 ordinary days (64.8% higher on unusual days). Planning-band coverage is 84.48% overall, 89.74% unusual, and 79.89% ordinary, over 670 observed hours. The validation-calibrated half-width is 156.26 rentals on unusual days and 56.36 on ordinary days.
+
+For October 29 and 30, the latest complete demand day known at forecast time was unusually low, so both receive Medium reliability; their same weekdays one week earlier were not abnormally low. Before the November 6 forecast, October 30's observed demand of 1,096 rentals was only 23.4% of the 4,687-rental Tuesday training baseline. November 6 is therefore Medium reliability. October 29 and 30 are excluded from the eight-Tuesday reference, which ends October 23.
+
 ## Model comparison and tuning audit
 
 The rolling comparison includes CatBoost, Seasonal Profile, same hour last week, Ridge, SARIMAX, and a clearly marked Oracle weather diagnostic. Production CatBoost remains fixed at full history, all lags, no weather, depth 8, and 900 iterations. One-factor validation trials cover training-window lengths, lag sets, weather modes, depth, and iterations. Paired bootstrap intervals over daily validation MAE mark whether trial differences are within observed noise. Test scores do not participate in selection or tuning.

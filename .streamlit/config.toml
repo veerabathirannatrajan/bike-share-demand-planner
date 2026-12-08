@@ -1,10 +1,33 @@
 [theme]
 base = "light"
-primaryColor = "#c94356"
-backgroundColor = "#eef0f2"
-secondaryBackgroundColor = "#e4e7e9"
-textColor = "#20262a"
+primaryColor = "#2fb8b0"
+backgroundColor = "#f6f1e7"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1c2b2e"
+borderColor = "#e4e9e6"
 font = "sans serif"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+baseRadius = "16px"
+buttonRadius = "999px"
+showWidgetBorder = false
+showSidebarBorder = false
+baseFontSize = 16
+metricValueFontSize = "2.25rem"
+paddingTop = "1rem"
+paddingBottom = "2rem"
+redColor = "#d64545"
+orangeColor = "#d99a00"
+greenColor = "#2e9e6b"
+blueColor = "#2fb8b0"
+chartCategoricalColors = ["#2fb8b0", "#8a5a44", "#0f3d44", "#d99a00", "#2e9e6b", "#d64545"]
+
+[theme.light]
+primaryColor = "#2fb8b0"
+backgroundColor = "#f6f1e7"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1c2b2e"
+borderColor = "#e4e9e6"
+linkColor = "#0f3d44"
 
 [server]
 runOnSave = true

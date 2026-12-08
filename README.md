@@ -41,9 +41,11 @@ Past climatology had the lowest measured trial MAE (45.34 versus 45.81 for produ
 
 ### Reliability and planning bands
 
-Reliability uses forecast-time signals: known holiday proximity, rarity of the latest observed weather condition in prior-year history, abnormal recent demand, and the number of comparable prior training days. Validation daily MAE was 66.48 rentals on unusual days (n=10) versus 34.25 on ordinary days (n=18), or 94.1% higher on unusual days.
+Reliability uses forecast-time signals: known holiday proximity, rarity of the latest observed weather condition in prior-year history, abnormal recent demand, and the number of comparable prior training days. Validation daily MAE was 57.97 rentals on unusual days (n=13) versus 35.18 on ordinary days (n=15), or 64.8% higher on unusual days.
 
-Validation planning bands covered 83.6% of 670 observed hours overall: 80.0% on ordinary hours (n=430) and 90.0% on unusual hours (n=240). The unusual-day half-width is 173.36 rentals versus 53.42 on ordinary days. These are measured validation coverages, not a guarantee of future coverage. The app states that tomorrow's weather is unknown.
+Validation planning bands covered 84.48% of 670 observed hours overall: 79.89% on ordinary hours and 89.74% on unusual hours. The unusual-day half-width is 156.26 rentals versus 56.36 on ordinary days. These are measured validation coverages, not a guarantee of future coverage. The app states that tomorrow's weather is unknown.
+
+The same-weekday demand check uses only training history available by the forecast date. On October 29 and 30, the latest complete day (October 28) made the recent-demand signal unusual, so both dates receive Medium reliability; neither prior week was unusually low. For November 6, October 30 had 1,096 rentals versus a 4,687-rental Tuesday training baseline (23.4%), flagging a low prior-week signal. October 29 and 30 are excluded from November 6's reference; the eight eligible Tuesdays run from September 4 through October 23.
 
 ## Explanations and operator workflow
 
@@ -54,6 +56,16 @@ Validation planning bands covered 83.6% of 670 observed hours overall: 80.0% on 
 - Audit follows the sidebar date, reports explanation mismatch, checks cited driver counterfactuals across test days, and offers a live future-poisoning check. Counterfactual sizes may differ from text because model factors interact.
 - Recommendations use forecast peaks, comparison with a typical day, and the reliability badge. Unusual days prompt a 7 AM re-check.
 - Forecast error cards compare the selected model with Seasonal Profile over the same selected window and show selected-day MAE/RMSE. The default window is Final test period.
+
+## Dashboard appearance and screenshots
+
+The sidebar offers Clean and Glass themes. Clean uses a warm cream canvas, white cards, teal headings, and system font fallbacks so the dashboard remains usable offline. Glass uses translucent cards over a dark teal gradient. Both themes keep the same forecast artifacts and behavior.
+
+| Clean | Glass |
+|---|---|
+| ![Forecast dashboard in Clean theme](docs/dashboard-clean.png) | ![Forecast dashboard in Glass theme](docs/dashboard-glass.png) |
+
+The sidebar's small Vino scooter model is by minghauLoh, sourced from [Sketchfab](https://sketchfab.com/3d-models/vino-2205f4e69bc64df3aab03c71ab9d7492), and distributed under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
 ## Setup and commands
 
