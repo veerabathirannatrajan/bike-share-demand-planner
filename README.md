@@ -2,17 +2,33 @@
 
 A leakage-safe, one-day-ahead forecasting and planning app for hourly Capital Bikeshare demand. It combines rolling forecasts with operator-friendly explanations, uncertainty signals, and model comparisons. The Streamlit dashboard has Forecast, Compare, and Explanation check views. Operators can select CatBoost or the Seasonal Profile baseline; the remaining models are included for comparison.
 
-## Quick start
+## Local setup and run
 
-From the project root in Windows PowerShell, create an environment and install the pinned application version plus development tools:
+Use Windows PowerShell from the project root. The following commands create an isolated Python environment and install the pinned application and development dependencies:
 
 ```powershell
+Set-Location E:\vs_code\bike-share-demand-planner
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py
 ```
 
-The app opens in a browser. Use the sidebar to choose a model, forecast date, and evaluation window. The default evaluation window is the final test period. To run the checks before submission:
+### Start or restart the dashboard
+
+After the first setup, start the app with:
+
+~~~powershell
+.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py
+~~~
+
+The app opens in a browser. Use the sidebar to choose a model, forecast date, and evaluation window. The default evaluation window is the final test period.
+
+If port 8501 is already in use, start the dashboard on port 8502:
+
+~~~powershell
+.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py --server.port 8502
+~~~
+
+To run the checks before submission:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -110,9 +126,12 @@ The dashboard uses a single Clean appearance: a warm cream canvas, white cards, 
 
 The sidebar's small Vino scooter model is by minghauLoh, sourced from [Sketchfab](https://sketchfab.com/3d-models/vino-2205f4e69bc64df3aab03c71ab9d7492), and distributed under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
-## Demo video
+## Online app and demo video
 
-Add the final unlisted demo video URL here before submission.
+- Deployed dashboard: [Open the live Bike-share Demand Planner](https://veerabathirannatrajan-bike-share-demand-appstreamlit-app-tn1o2p.streamlit.app/)
+- Demo video folder: [Open the Google Drive demo folder](https://drive.google.com/drive/folders/1861JPYuStRoLSB0nJHLu97IYPqHzEE7X?usp=sharing)
+
+The project demo video is available in the [Google Drive demo folder](https://drive.google.com/drive/folders/1861JPYuStRoLSB0nJHLu97IYPqHzEE7X?usp=sharing).
 
 ## Rebuild artifacts
 
