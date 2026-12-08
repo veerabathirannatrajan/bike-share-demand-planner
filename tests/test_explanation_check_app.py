@@ -96,7 +96,11 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
     app.get_by_key("main_page").set_value("Forecast").run(timeout=120)
     visible = _visible_text(app)
     assert "Forecast at a glance" in visible
-    assert "Actual total (for checking)" in visible
+    assert "Actual total (for checking)" not in visible
+    assert "Actual totals and the forecast difference are in the collapsed" in visible
+    assert any(metric.label == "Predicted total (observed hours)" for metric in app.metric)
+    assert any(metric.label == "Actual total" for metric in app.metric)
+    assert "Total difference:" in visible
     assert "Busiest hour (predicted)" in visible
     assert "Actual rentals:" in visible
     assert "Public holiday" in visible
@@ -137,10 +141,15 @@ def test_all_tabs_render_in_clean_theme_and_follow_sidebar_date() -> None:
         for element in app.markdown
         if element.value.startswith("The text claimed ")
     )
+    effect_text = r"(?:\d[\d,]*\.\d (?:more|fewer)|0\.0) rentals"
     assert re.fullmatch(
-        r"The text claimed [+-]\d[\d,]*\.\d rentals; re-running the model "
-        r"gave [+-]\d[\d,]*\.\d rentals; direction (agrees|disagrees)\.",
+        rf"The text claimed {effect_text}; re-running the model "
+        rf"gave {effect_text}; direction (agrees|disagrees)\.",
         what_if,
+    )
+    assert "negative forecast total" in next(
+        element.value for element in app.caption
+        if "More and fewer describe" in element.value
     )
     app.get_by_key("future_poisoning_test").click().run(timeout=120)
     assert any(

@@ -14,6 +14,7 @@ from explanations import (  # noqa: E402
     display_effects,
     cited_driver_effects,
     direct_model_peak_paragraph,
+    format_rental_effect,
     grouped_peak_paragraph,
     grouped_shap_deltas,
     hour_label,
@@ -153,6 +154,13 @@ def test_display_rounding_does_not_assign_a_remainder_to_any_group() -> None:
 
     assert displayed == {"Recent demand": 2.3, "Time of year": 1.3}
     assert sum(displayed.values()) != round(sum(effects.values()), 1)
+
+
+def test_signed_rental_effects_use_plain_language_directions() -> None:
+    assert format_rental_effect(-53.0) == "53.0 fewer rentals"
+    assert format_rental_effect(-5.2) == "5.2 fewer rentals"
+    assert format_rental_effect(8.3) == "8.3 more rentals"
+    assert format_rental_effect(0.0) == "0.0 rentals"
 
 
 def test_peak_text_uses_consistent_rounded_values_and_separate_headings() -> None:

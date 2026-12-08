@@ -2,6 +2,9 @@
 venv/
 .venv/
 .venv-*/
+env/
+ENV/
+__pypackages__/
 __pycache__/
 *.py[cod]
 
@@ -10,8 +13,17 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pyright/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 build/
 dist/
+*.egg
+*.egg-info/
 
 # Local settings and credentials
 .env
@@ -22,6 +34,21 @@ dist/
 # CatBoost diagnostics and transient logs
 catboost_info/
 *.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
 
 # Notebook runtime state
 .ipynb_checkpoints/
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local notes and demo script
+/progress.md
+/reports/demo_script.md

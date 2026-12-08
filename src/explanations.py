@@ -187,6 +187,19 @@ def display_effects(effects: Mapping[str, float]) -> dict[str, float]:
     return {group: round(float(value), 1) for group, value in effects.items()}
 
 
+def format_rental_effect(effect: float) -> str:
+    """Render a signed effect as plain-language more/fewer rentals."""
+
+    rounded = Decimal(str(float(effect))).quantize(
+        Decimal("0.1"),
+        rounding=ROUND_HALF_UP,
+    )
+    if rounded == 0:
+        return "0.0 rentals"
+    direction = "more" if rounded > 0 else "fewer"
+    return f"{abs(rounded):,.1f} {direction} rentals"
+
+
 def cited_driver_effects(
     effects: Mapping[str, float],
     *,

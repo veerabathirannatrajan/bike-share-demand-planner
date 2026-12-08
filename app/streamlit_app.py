@@ -29,6 +29,7 @@ from explanations import (  # noqa: E402
     grouped_peak_paragraph,
     grouped_shap_deltas,
     driver_groups_for,
+    format_rental_effect,
     hour_label,
     round_rentals_to_ten,
     select_reference_dates,
@@ -899,19 +900,6 @@ if nav == "Forecast":
         else day
     )
     predicted_day_total = float(comparable_hours["prediction"].sum())
-    actual_day_total = (
-        float(observed_day["cnt"].sum()) if not observed_day.empty else None
-    )
-    daily_difference = (
-        predicted_day_total - actual_day_total
-        if actual_day_total is not None
-        else None
-    )
-    daily_difference_percent = (
-        daily_difference / actual_day_total * 100
-        if daily_difference is not None and actual_day_total
-        else None
-    )
     predicted_day_peak = comparable_hours.loc[
         comparable_hours["prediction"].idxmax()
     ]
@@ -950,7 +938,7 @@ if nav == "Forecast":
         "<div class='section-heading'>Forecast at a glance</div>",
         unsafe_allow_html=True,
     )
-    cards = st.columns(4)
+    cards = st.columns(3)
     with cards[0].container(border=True, height="stretch"):
         st.metric(
             "Predicted total",
@@ -963,25 +951,6 @@ if nav == "Forecast":
             else "Total across all 24 forecast hours."
         )
     with cards[1].container(border=True, height="stretch"):
-        st.metric(
-            "Actual total (for checking)",
-            f"{actual_day_total:,.0f}" if actual_day_total is not None else "Not available",
-            (
-                f"Forecast {daily_difference:+,.0f} rentals"
-                if daily_difference is not None
-                else None
-            ),
-            delta_color="off",
-            help="Observed actual rentals; not an input to the forecast.",
-        )
-        if daily_difference is not None and daily_difference_percent is not None:
-            st.caption(
-                f"Absolute gap {abs(daily_difference):,.0f} "
-                f"({daily_difference_percent:+.1f}% of actual)."
-            )
-        else:
-            st.caption("Actual rentals have not been recorded.")
-    with cards[2].container(border=True, height="stretch"):
         predicted_peak_label = hour_label(
             int(predicted_day_peak["datetime"].hour)
         )
@@ -999,13 +968,17 @@ if nav == "Forecast":
             )
             + "."
         )
-    with cards[3].container(border=True, height="stretch"):
+    with cards[2].container(border=True, height="stretch"):
         st.metric(
             "Confidence",
             reliability_level,
             help="Based only on calendar and history available before the forecast date.",
         )
         st.caption(f"Main reason: {confidence_reason.rstrip('.')}.")
+    st.caption(
+        "Actual totals and the forecast difference are in the collapsed "
+        "after-the-fact section below."
+    )
 
     peak_windows = rebalancing_windows(day)
 
@@ -2204,13 +2177,13 @@ else:
                 effect_cards = st.columns(2)
                 effect_cards[0].metric(
                     "Text said",
-                    f"{claimed_effect:+,.1f} rentals",
+                    format_rental_effect(claimed_effect),
                     help="The reason's signed size in the selected-day explanation.",
                     border=True,
                 )
                 effect_cards[1].metric(
                     "Model re-run said",
-                    f"{repredicted_effect:+,.1f} rentals",
+                    format_rental_effect(repredicted_effect),
                     help="The forecast change after replacing this reason's inputs.",
                     border=True,
                 )
@@ -2220,14 +2193,15 @@ else:
                     else "disagrees"
                 )
                 st.write(
-                    f"The text claimed {claimed_effect:+,.1f} rentals; re-running "
-                    f"the model gave {repredicted_effect:+,.1f} rentals; direction "
-                    f"{direction}."
+                    f"The text claimed {format_rental_effect(claimed_effect)}; "
+                    f"re-running the model gave "
+                    f"{format_rental_effect(repredicted_effect)}; direction {direction}."
                 )
                 st.caption(
                     f"Changing only this reason's inputs would give a forecast of "
                     f"{counterfactual_prediction:,.1f} rentals. Effect sizes can "
-                    "differ because reasons interact."
+                    "differ because reasons interact. More and fewer describe the "
+                    "direction from the reference, not a negative forecast total."
                 )
     else:
         st.info(

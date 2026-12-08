@@ -1,6 +1,36 @@
 # Bike-share demand planner
 
-This project forecasts hourly Capital Bikeshare rentals one calendar day at a time. The Streamlit app has Forecast, Compare, and Explanation check views. The operational selector offers Best model (CatBoost) and Simple baseline (Seasonal Profile); other models remain diagnostic comparisons.
+A leakage-safe, one-day-ahead forecasting and planning app for hourly Capital Bikeshare demand. It combines rolling forecasts with operator-friendly explanations, uncertainty signals, and model comparisons. The Streamlit dashboard has Forecast, Compare, and Explanation check views. Operators can select CatBoost or the Seasonal Profile baseline; the remaining models are included for comparison.
+
+## Quick start
+
+From the project root in Windows PowerShell, create an environment and install the pinned application version plus development tools:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py
+```
+
+The app opens in a browser. Use the sidebar to choose a model, forecast date, and evaluation window. The default evaluation window is the final test period. To run the checks before submission:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts\verify_submission.py
+```
+
+The test period and final-test scores are for evaluation only; neither is used to tune or select the production model. The checked-in data, model, and output artifacts allow the app and verifier to run without rebuilding the pipeline.
+
+## Deploy on Streamlit Community Cloud
+
+The app entry point is `app/streamlit_app.py`; its dependencies are declared in the repository-root `requirements.txt`. To create a Community Cloud deployment:
+
+1. Sign in to [Streamlit Community Cloud](https://share.streamlit.io/) with the GitHub account that can access this repository.
+2. Choose **Create app** and select `veerabathirannatrajan/bike-share-demand-planner`.
+3. Select branch `main` and set the main file path to `app/streamlit_app.py`.
+4. In **Advanced settings**, choose Python 3.14 to match the tested environment, then deploy.
+
+Pushing a commit to the selected branch updates an existing deployment. If the repository is not listed, connect or authorize the correct GitHub account in Community Cloud settings first; pushing code to GitHub does not by itself create or link a Community Cloud app. No app secrets are required by this project.
 
 ## Forecast protocol and leakage safety
 
@@ -80,22 +110,13 @@ The dashboard uses a single Clean appearance: a warm cream canvas, white cards, 
 
 The sidebar's small Vino scooter model is by minghauLoh, sourced from [Sketchfab](https://sketchfab.com/3d-models/vino-2205f4e69bc64df3aab03c71ab9d7492), and distributed under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
-The recording flow is in the [demo video script](reports/demo_script.md).
+## Demo video
 
-## Setup and commands
+Add the final unlisted demo video URL here before submission.
 
-Create a fresh Python 3.14 environment from the project root in PowerShell:
+## Rebuild artifacts
 
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe scripts\verify_submission.py
-.\.venv\Scripts\python.exe -m pytest -q tests\test_explanation_check_app.py
-.\.venv\Scripts\python.exe -m streamlit run app\streamlit_app.py
-```
-
-Rebuild forecasts and comparison artifacts when changing the pipeline:
+Rebuild forecasts and comparison artifacts only when changing the pipeline. This takes longer than starting the app and rewrites generated files under `outputs\` and `models\`:
 
 ```powershell
 .\.venv\Scripts\python.exe src\run_pipeline.py
@@ -103,8 +124,6 @@ Rebuild forecasts and comparison artifacts when changing the pipeline:
 .\.venv\Scripts\python.exe scripts\run_validation_experiments.py --weather-test-report
 .\.venv\Scripts\python.exe scripts\verify_submission.py
 ```
-
-Demo video: &lt;link&gt;
 
 ## Main artifacts
 
@@ -117,6 +136,18 @@ Demo video: &lt;link&gt;
 - `outputs\validation_experiments.csv` and `outputs\validation_experiment_selection.json` — validation-only candidate scores, paired intervals, and frozen selection.
 - `outputs\assumed_weather_test_report.csv` — report-only hypothetical-weather test metrics and oracle-gain share.
 - `models\catboost_model.cbm` — final selected model, fit only on labels available before the test period.
+
+## Project layout
+
+- `app\` — Streamlit dashboard and theme.
+- `src\` — data preparation, forecasting, evaluation, explanation, reliability, and recommendation logic.
+- `tests\` — unit and app-level regression tests.
+- `scripts\` — submission verifier and validation-experiment runners.
+- `data\` — source dataset and generated chronological split/features.
+- `models\` and `outputs\` — selected model and measured forecast, comparison, audit, and tuning artifacts.
+- `docs\` and `reports\` — dashboard screenshot and forecast audit.
+
+The `.gitignore` excludes local environments, caches, credentials, and transient OS/editor files. It intentionally does not ignore the supplied data, trained models, or generated evaluation artifacts: those are needed to reproduce and inspect this submission.
 
 ## Data provenance
 
